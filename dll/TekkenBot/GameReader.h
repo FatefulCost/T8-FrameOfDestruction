@@ -4,6 +4,7 @@
 #include <tlhelp32.h>
 #include "ConfigParser.h"
 #include "GameSnapshot.h"
+#include "StanceMetadata.h"
 #include "../namespaces.h"
 #include <format>
 #include <iomanip>
@@ -39,24 +40,36 @@ private:
         uintptr_t pointer = 0;
         MoveInfoEnums::CharacterCodes character{};
         std::vector<ThrowBreakRule> rules;
+        int neutral_attack_frame = 0;
+        ForcedContinuation forced;
+        AutoHandoff handoff;
+        AutoHandoff contact_handoff;
+        WallReaction wall_reaction;
+        bool ground_endpoint = false;
+        int attack_exit_frame = 0;
     };
     ThrowCache throw_cache[2];
     int throw_frame = -1;
     std::map<std::string, std::map<std::string, std::vector<uintptr_t>>> c;
 
 public:
-    GameReader() {
+    GameReader() : GameReader(helper::GetCurrentDllDirectory() + "\\T8FrameOfDestruction\\config\\memory_address.ini",
+        GetCurrentProcess(), reinterpret_cast<uintptr_t>(GetModuleHandle("Polaris-Win64-Shipping.exe"))) {}
+
+    // The caller owns the process handle. The overlay uses the current process;
+    // the standalone monitor supplies a read-only handle to the running game.
+    GameReader(const std::string& path_to_config, HANDLE process, uintptr_t base) {
         pid = DWORD(0);
-        process_handle = nullptr;
+        process_handle = process;
         in_match = false;
-        std::string path_to_config = helper::GetCurrentDllDirectory() + "\\T8FrameOfDestruction\\config\\memory_address.ini";
         action_frame_path = path_to_config.substr(0, path_to_config.find_last_of("\\/")) + "\\actionable_frames.json";
         if (!config_parser.load(path_to_config)) {
             throw std::runtime_error(std::format("Failed to load memory_address.ini path: {}", path_to_config));
         }
         c = config_parser.data();
-        module_address = (uintptr_t)GetModuleHandle("Polaris-Win64-Shipping.exe");
+        module_address = base;
     }
+    bool failed() const { return reading_disabled; }
 
     const std::string& get_action_frame_path() const { return action_frame_path; }
 
@@ -240,13 +253,30 @@ public:
         if (cache.pointer != pointer || cache.character != player.char_id) {
             cache.pointer = pointer;
             cache.character = player.char_id;
-            cache.rules = ReadThrowRules(pointer, [](uintptr_t address, void* out, size_t size) {
+            const auto read = [this](uintptr_t address, void* out, size_t size) {
                 SIZE_T bytes = 0;
-                return address && ReadProcessMemory(GetCurrentProcess(),
+                return address && ReadProcessMemory(process_handle,
                     reinterpret_cast<LPCVOID>(address), out, size, &bytes) && bytes == size;
-            });
+            };
+            cache.rules = ReadThrowRules(pointer, read);
+            cache.neutral_attack_frame = player.startup == 0 ? ReadNeutralAttackFrame(pointer, read) : 0;
+            cache.forced = player.startup > 0 ? ReadForcedTargets(pointer, player.recovery, read) : ForcedContinuation{};
+            cache.handoff = player.startup > 0 ? ReadAutoHandoff(pointer, player.recovery, read) : AutoHandoff{};
+            cache.contact_handoff = ReadContactHandoff(pointer, player.startup, player.recovery, read);
+            cache.wall_reaction = player.startup == 0 ? ReadWallReaction(pointer, read) : WallReaction{};
+            cache.ground_endpoint = player.startup == 0 && ReadGroundEndpoint(pointer, read);
+            if (cache.contact_handoff.forced_route)
+                cache.forced = {cache.contact_handoff.frame, {cache.contact_handoff.target}};
+            cache.attack_exit_frame = player.startup > 0 ? ReadAttackExitFrame(pointer, player.recovery, read) : 0;
         }
         player.throw_rules = cache.rules;
+        player.neutral_attack_frame = cache.neutral_attack_frame;
+        player.forced = cache.forced;
+        player.handoff = cache.handoff;
+        player.contact_handoff = cache.contact_handoff;
+        player.wall_reaction = cache.wall_reaction;
+        player.ground_endpoint = cache.ground_endpoint;
+        player.attack_exit_frame = cache.attack_exit_frame;
     }
 
     void read_spatial_player(const std::vector<uint8_t>& data, size_t player_offset, PlayerSnapshot& player) const {
@@ -260,6 +290,7 @@ public:
             return decode_position(data, player_offset + offset);
         };
         player.contact_position = read("contact_position");
+        player.body_position = read("body_position");
         player.attack_hitbox_position = read("attack_hitbox_position");
     }
 
@@ -275,9 +306,9 @@ public:
             projection == section->second.end() || projection->second.empty()) return std::nullopt;
         // The optional camera may disappear during stage transitions. Unlike
         // the required frame data, failure here must not interrupt frame hints.
-        const auto read = [](uintptr_t address, void* output, SIZE_T size) {
+        const auto read = [this](uintptr_t address, void* output, SIZE_T size) {
             SIZE_T bytes = 0;
-            return address && ReadProcessMemory(GetCurrentProcess(),
+            return address && ReadProcessMemory(process_handle,
                 reinterpret_cast<LPCVOID>(address), output, size, &bytes) && bytes == size;
         };
         uintptr_t camera = module_address;
@@ -351,7 +382,7 @@ public:
         SIZE_T bytes_read = 0;
         // Unlike memcpy, this safely reports inaccessible memory, including
         // ranges crossing a page boundary and memory unmapped during the read.
-        const BOOL success = ReadProcessMemory(GetCurrentProcess(),
+        const BOOL success = ReadProcessMemory(process_handle,
             reinterpret_cast<LPCVOID>(address), buffer.data(), buffer.size(), &bytes_read);
         const DWORD error = success ? ERROR_PARTIAL_COPY : GetLastError();
         if (!success || bytes_read != buffer.size()) {
@@ -411,9 +442,7 @@ public:
         return in_match ? std::max(2, 8 - static_cast<int>(std::round(elapsed_ms))) : 1000;
     }
 
-private:
-    // Windows-specific implementations would go here
-    DWORD get_pid(const std::string& process_name) {
+    static DWORD get_pid(const std::string& process_name) {
         HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (hSnapshot == INVALID_HANDLE_VALUE) {
             std::cerr << "Failed to create process snapshot. Error: " << GetLastError() << std::endl;
@@ -442,7 +471,7 @@ private:
         std::cerr << "Process '" << process_name << "' not found." << std::endl;
         return 0;
     };
-    uintptr_t get_module_address(DWORD pid, const std::string& module_name) {
+    static uintptr_t get_module_address(DWORD pid, const std::string& module_name) {
         HANDLE hSnapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
         if (hSnapshot == INVALID_HANDLE_VALUE) {
             std::cerr << "Failed to create module snapshot. Error: " << GetLastError() << std::endl;
@@ -479,6 +508,7 @@ private:
         std::cerr << "Module '" << module_name << "' not found in process " << pid << std::endl;
         return 0;
     };
+private:
     HANDLE get_process_handle(DWORD pid) {
         // ��������� ������� � ������������ ������� �������
         HANDLE hProcess = OpenProcess(

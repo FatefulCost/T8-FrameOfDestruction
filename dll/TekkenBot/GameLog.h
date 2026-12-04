@@ -13,9 +13,19 @@
 
 class GameLog {
 private:
+    // History and matching windows are measured in game frames, not milliseconds.
+    static constexpr int HistoryFrames = 3000;          // Retained rollback snapshots.
+    static constexpr int StanceSearchFrames = 60;       // Find the originating strike across a stance change.
+    static constexpr int PublicationFrames = 180;       // Associate late FA with its original contact.
+    static constexpr int ContactWaitFrames = 60;        // Fall back if a predicted contact route never publishes.
+    static constexpr int HandoffWaitFrames = 3;         // Briefly hold the ring for an imminent recovery transition.
+    static constexpr int ThrowBreakWaitFrames = 30;     // Bound the wait for a confirmed break result.
+    static constexpr int ProjectileWaitFrames = 180;    // Delayed contact may follow its source by several seconds.
+    static constexpr int HeatWaitFrames = 240;          // Allow the Heat Engager run-in to complete.
     void* obj;  // Equivalent to Python's typing.Any
     std::vector<std::shared_ptr<GameSnapshot>> state_log;
     std::map<bool, int> pending;
+    std::map<bool, Entry> pending_whiff_estimate;
     std::map<bool, std::shared_ptr<PlayerSnapshot>> pending_source;
     using MoveKey = std::pair<int, int>;
     std::map<MoveKey, int> action_frames;
@@ -28,6 +38,9 @@ private:
     };
     std::map<bool, PendingHeat> pending_heat;
     std::map<bool, PendingHeat> pending_break;
+    std::map<bool, PendingHeat> pending_handoff;
+    std::map<bool, PendingHeat> pending_contact_publication;
+    std::map<bool, PendingHeat> pending_wall;
     struct PendingProjectile {
         std::shared_ptr<GameSnapshot> started;
         std::shared_ptr<PlayerSnapshot> source;
@@ -42,6 +55,7 @@ private:
     struct RecentPublication {
         RecentEntry displayed;
         std::shared_ptr<PlayerSnapshot> previous;
+        bool from_strike;
     };
     std::map<bool, RecentPublication> recent_publications;
     std::map<bool, std::pair<int, int>> finished_attacks;
@@ -103,9 +117,13 @@ public:
         if (!state_log.empty() && game_snapshot->frame_count < state_log.back()->frame_count) {
             state_log.clear();
             pending.clear();
+            pending_whiff_estimate.clear();
             pending_source.clear();
             pending_heat.clear();
             pending_break.clear();
+            pending_handoff.clear();
+            pending_contact_publication.clear();
+            pending_wall.clear();
             pending_projectile.clear();
             recent_entries.clear();
             recent_publications.clear();
@@ -132,7 +150,7 @@ public:
         //Record::record_if_activated();
         update_state();
 
-        if (state_log.size() > 3000) {
+        if (state_log.size() > HistoryFrames) {
             state_log.erase(state_log.begin());
         }
     }
@@ -151,15 +169,38 @@ public:
         auto attacker = get(is_p1);
         auto receiver = get(!is_p1);
         int age = state_log.back()->frame_count - snapshot->frame_count;
-        if (age < 0 || age > 60 || attacker->char_id != source->char_id ||
+        if (age < 0 || age > StanceSearchFrames || attacker->char_id != source->char_id ||
+            uses_attack_exit(source, target) ||
             receiver->char_id != target->char_id || receiver->move_id != target->move_id ||
             receiver->raw_move_timer < target->raw_move_timer) {
             recent_entries.erase(recent);
             return;
         }
-        if (attacker->move_id == source->move_id || !get_action_frame(attacker)) return;
+        if (attacker->move_id == source->move_id ||
+            (!get_action_frame(attacker) && !stance_block_remaining(is_p1, attacker, receiver, 0))) return;
         auto transition = find_stance_attack(is_p1, attacker, 0);
-        if (!transition || transition->first->move_id != source->move_id) return;
+        if (!transition || transition->first->move_id != source->move_id) {
+            // Some direct recovery branches publish their own actionable
+            // endpoint, including ones which carry the attack timer forward.
+            auto previous = get(is_p1, 1);
+            if (!previous || previous->move_id != source->move_id || previous->startup <= 0 ||
+                attacker->startup != 0 ||
+                attacker->hit_outcome != MoveInfoEnums::HitOutcome::NONE ||
+                attacker->stun_state != MoveInfoEnums::StunStates::NONE ||
+                previous->raw_move_timer >= previous->recovery ||
+                attacker->actionable_frame == previous->actionable_frame ||
+                attacker->actionable_frame <= 0 || attacker->actionable_frame >= attacker->recovery ||
+                receiver->hit_outcome != target->hit_outcome) return;
+            bool blocked = receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+                           receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING;
+            bool shorter_on_block = blocked && attacker->raw_move_timer == 1 && attacker->recovery < previous->recovery;
+            bool continued_recovery = previous->raw_move_timer >= previous->startup &&
+                attacker->raw_move_timer == previous->raw_move_timer + 1 &&
+                attacker->actionable_frame > attacker->raw_move_timer &&
+                (blocked || receiver->hit_outcome == MoveInfoEnums::HitOutcome::NORMAL_HIT_STANDING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::NORMAL_HIT_CROUCHING);
+            if (!shorter_on_block && !continued_recovery) return;
+        }
         auto& entry = recent->second.entry;
         entry.fa = get_fa(is_p1, attacker, receiver);
         auto publication = recent_publications.find(is_p1);
@@ -173,7 +214,13 @@ public:
         recent_entries.erase(recent);
     }
 
-    void refresh_published_advantage(bool is_p1) {
+    struct FramePublication {
+        RecentEntry displayed;
+        int advantage;
+        bool confirmed_block_endpoint;
+    };
+
+    void refresh_published_advantage(bool is_p1, std::optional<FramePublication>& result) {
         auto recent = recent_publications.find(is_p1);
         if (recent == recent_publications.end()) return;
         auto& displayed = recent->second.displayed;
@@ -192,7 +239,32 @@ public:
         }
         auto finished = finished_attacks.find(is_p1);
         bool attack_finished = finished != finished_attacks.end() && finished->second.first == snapshot->frame_count;
-        if (age < 0 || age > 180 || attacker->char_id != source->char_id ||
+        auto previous_receiver = get(!is_p1, 1);
+        // Buffered movement or a strike can replace the dash at its endpoint,
+        // before the game writes the signed FA pair. Measure both players on
+        // the last dash frame; the new move's recovery belongs to the next action.
+        if (age > 0 && age <= PublicationFrames && !attack_finished && recent->second.from_strike &&
+            attacker->char_id == source->char_id && receiver->char_id == target->char_id &&
+            previous->move_id != source->move_id && previous->startup == 0 &&
+            previous->recovery > 0 && previous->raw_move_timer == previous->recovery &&
+            previous->actionable_frame <= 0 && !previous->neutral_attack_frame &&
+            attacker->move_id != previous->move_id && attacker->raw_move_timer == 1 &&
+            attacker->hit_outcome == MoveInfoEnums::HitOutcome::NONE &&
+            state_log.back()->frame_count - state_log[state_log.size() - 2]->frame_count == 1 &&
+            previous_receiver && previous_receiver->move_id == target->move_id &&
+            receiver->move_id == target->move_id && previous_receiver->hit_outcome == target->hit_outcome &&
+            receiver->hit_outcome == target->hit_outcome &&
+            (target->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+             target->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING) &&
+            receiver->complex_state == MoveInfoEnums::ComplexMoveStates::BLOCK &&
+            previous_receiver->frames_til_next_move > 0 &&
+            receiver->raw_move_timer == previous_receiver->raw_move_timer + 1 &&
+            receiver->recovery == previous_receiver->recovery) {
+            result = FramePublication{ displayed, previous_receiver->frames_til_next_move, true };
+            recent_publications.erase(recent);
+            return;
+        }
+        if (age < 0 || age > PublicationFrames || attacker->char_id != source->char_id ||
             receiver->char_id != target->char_id ||
             (receiver->hit_outcome == MoveInfoEnums::HitOutcome::NONE &&
              (source->startup == 0 || target->hit_outcome == MoveInfoEnums::HitOutcome::NONE ||
@@ -208,11 +280,11 @@ public:
         }
         recent->second.previous = attacker;
         int published = attacker->published_frame_advantage;
-        int remaining_a = attacker->frames_til_next_move;
+        int remaining_a = stance_block_remaining(is_p1, attacker, receiver, 0)
+            .value_or(attacker->frames_til_next_move);
         if (attack_finished) remaining_a = finished->second.second - state_log.back()->frame_count;
         int remaining_d = receiver->frames_til_next_move;
         int advantage = remaining_d - remaining_a;
-        auto previous_receiver = get(!is_p1, 1);
         bool shortened_recovery = receiver->hit_outcome == MoveInfoEnums::HitOutcome::NONE &&
             receiver->complex_state == MoveInfoEnums::ComplexMoveStates::RECOVERING &&
             previous_receiver && receiver->recovery < previous_receiver->recovery &&
@@ -225,15 +297,24 @@ public:
             attacker->recovery > source->recovery && receiver->recovery > target->recovery &&
             receiver->simple_state == MoveInfoEnums::SimpleMoveStates::JUGGLED &&
             receiver->hit_outcome != MoveInfoEnums::HitOutcome::NONE;
+        // A blocked Heat Dash can publish after the dash recovery endpoint.
+        // The signed pair then counts only the blockstun still remaining;
+        // keep the elapsed actionable frames in the displayed advantage.
+        bool late_block_publication = remaining_d > 0 && !attack_finished &&
+            recent->second.from_strike && attacker->startup == 0 && attacker->move_id != source->move_id &&
+            attacker->frames_til_next_move == remaining_a &&
+            receiver->move_id == target->move_id && receiver->hit_outcome == target->hit_outcome &&
+            receiver->complex_state == MoveInfoEnums::ComplexMoveStates::BLOCK &&
+            (receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+             receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING);
         bool published_matches = published == advantage ||
-            (remaining_a < 0 && receiver->hit_outcome == MoveInfoEnums::HitOutcome::NONE &&
+            (remaining_a < 0 && (receiver->hit_outcome == MoveInfoEnums::HitOutcome::NONE || late_block_publication) &&
              published == std::max(0, remaining_d) - std::max(0, remaining_a));
         // Follow recovery resets and timer-preserving multi-hit continuations.
         // Require a fresh signed pair corroborated by both recovery timers.
         if (!(paired_animation || shortened_recovery) && (published == source->published_frame_advantage ||
             static_cast<int64_t>(published) != -static_cast<int64_t>(receiver->published_frame_advantage) ||
             !published_matches)) return;
-        std::string value = (advantage > 0 ? "+" : "") + std::to_string(advantage);
         auto projectile = pending_projectile.find(is_p1);
         if (projectile != pending_projectile.end() &&
             projectile->second.started->frame_count >= snapshot->frame_count &&
@@ -241,19 +322,43 @@ public:
             // This continuation is already represented by the parent label.
             pending_projectile.erase(projectile);
         }
-        if (displayed.entry.fa != value) {
-            overlay::UpdateFlyingText(displayed.text_id, value);
+        result = FramePublication{ displayed, advantage, late_block_publication && remaining_a < 0 };
+        recent_publications.erase(recent);
+    }
+
+    void publish_advantage(bool is_p1, const RecentEntry& displayed, int advantage, bool confirmed_block_endpoint) {
+        std::string value = (advantage > 0 ? "+" : "") + std::to_string(advantage);
+        // A new hit of a string may already have emitted this value on this
+        // exact frame. Prefer its contact label (and ring) to a second flight.
+        auto current = recent_entries.find(is_p1);
+        if (current != recent_entries.end() && current->second.snapshot == state_log.back() &&
+            current->second.entry.fa == value) return;
+        // A confirmed dash endpoint is a separate event even when the initial
+        // estimate was already correct. Its publication is consumed once.
+        if (confirmed_block_endpoint || displayed.entry.fa != value) {
+            // A publication gets its own flight, but is not another impact.
+            const auto& frame = state_log.back();
+            auto origin = frame->fighter_midpoint();
+            auto anchor = origin && frame->camera ? frame->camera->project(*origin) : std::nullopt;
+            auto published_id = overlay::AddPublishedFlyingText(value, anchor, origin);
             console::AddLog(std::format("{} move_id:{} published fa:{}",
                 is_p1 ? "p1:" : "p2:", displayed.entry.move_id, value));
             auto stance = recent_entries.find(is_p1);
             if (stance != recent_entries.end() && stance->second.text_id == displayed.text_id) {
                 stance->second.entry.fa = value;
+                stance->second.text_id = published_id;
             }
         }
-        recent_publications.erase(recent);
     }
 
     void read_player_state(bool is_p1) {
+        std::optional<FramePublication> publication;
+        read_frame_events(is_p1, publication);
+        if (publication) publish_advantage(is_p1, publication->displayed,
+            publication->advantage, publication->confirmed_block_endpoint);
+    }
+
+    void read_frame_events(bool is_p1, std::optional<FramePublication>& publication) {
         auto attacker_now = get(is_p1);
         auto receiver_now = get(!is_p1);
         auto previous = get(is_p1, 1);
@@ -269,8 +374,103 @@ public:
             break_entry.move_id = "br: " + MoveInfoEnums::SafeEnum<MoveInfoEnums::ThrowTechs>::to_string(target_before->throw_tech);
             pending_break[is_p1] = { state_log.back(), break_entry };
         }
-        refresh_published_advantage(is_p1);
+        refresh_published_advantage(is_p1, publication);
         refresh_late_stance(is_p1);
+        auto wall = pending_wall.find(is_p1);
+        if (wall != pending_wall.end()) {
+            const auto& start = wall->second.started;
+            auto source = is_p1 ? start->p1 : start->p2;
+            auto target = is_p1 ? start->p2 : start->p1;
+            int age = state_log.back()->frame_count - start->frame_count;
+            bool same_strike = attacker_now->move_id == source->move_id && attacker_now->char_id == source->char_id &&
+                attacker_now->raw_move_timer == source->raw_move_timer + age && receiver_now->char_id == target->char_id;
+            if (!same_strike || receiver_now->move_id != target->move_id ||
+                receiver_now->raw_move_timer != target->raw_move_timer + age ||
+                receiver_now->raw_move_timer > target->wall_reaction.end) {
+                Entry label = wall->second.entry;
+                if (same_strike && receiver_now->move_id == target->wall_reaction.target &&
+                    receiver_now->raw_move_timer == 1 && receiver_now->complex_state == MoveInfoEnums::ComplexMoveStates::BROKEN_54) {
+                    // Measure the initial wall impact, before the shorter follow-up
+                    // animation replaces it and advances its timer at a different rate.
+                    int fa = receiver_now->frames_til_next_move - attacker_now->frames_til_next_move;
+                    label.fa = (fa > 0 ? "+" : "") + std::to_string(fa);
+                }
+                display_contact(is_p1, label, start, true);
+                pending_wall.erase(wall);
+            }
+        }
+        auto delayed = pending_contact_publication.find(is_p1);
+        if (delayed != pending_contact_publication.end()) {
+            const auto& start = delayed->second.started;
+            auto source = is_p1 ? start->p1 : start->p2;
+            auto target = is_p1 ? start->p2 : start->p1;
+            int age = state_log.back()->frame_count - start->frame_count;
+            bool same_block = receiver_now->char_id == target->char_id && receiver_now->move_id == target->move_id &&
+                receiver_now->hit_outcome == target->hit_outcome && receiver_now->raw_move_timer == target->raw_move_timer + age;
+            bool in_parent = attacker_now->move_id == source->move_id &&
+                attacker_now->raw_move_timer == source->raw_move_timer + age &&
+                attacker_now->raw_move_timer <= source->contact_handoff.frame;
+            bool in_route = attacker_now->startup == 0 && (attacker_now->move_id == source->contact_handoff.target ||
+                (previous && previous->startup == 0 && previous->move_id != source->move_id));
+            int value = attacker_now->published_frame_advantage;
+            bool confirmed = same_block && in_route && value != source->published_frame_advantage &&
+                int64_t(value) == -int64_t(receiver_now->published_frame_advantage) &&
+                value == receiver_now->frames_til_next_move - attacker_now->frames_til_next_move;
+            bool continued = source->contact_handoff.buffered_target >= 0 &&
+                attacker_now->move_id == source->contact_handoff.buffered_target &&
+                attacker_now->char_id == source->char_id && previous && previous->move_id == source->move_id &&
+                previous->raw_move_timer == source->contact_handoff.frame &&
+                attacker_now->raw_move_timer == previous->raw_move_timer + 1;
+            if (continued) {
+                // The buffered button selected the continuation instead of
+                // standalone recovery. Its contact has no independent FA.
+                const auto& label = delayed->second.entry;
+                const auto& camera = state_log.back()->camera;
+                auto anchor = label.flying_origin && camera ? camera->project(*label.flying_origin) : std::nullopt;
+                overlay::AddFlyingText("", anchor, label.hit_type, label.flying_origin);
+                pending_contact_publication.erase(delayed);
+            } else if (confirmed || age >= ContactWaitFrames || !same_block || attacker_now->char_id != source->char_id || (!in_parent && !in_route)) {
+                Entry label = delayed->second.entry;
+                if (confirmed) label.fa = (value > 0 ? "+" : "") + std::to_string(value);
+                display_contact(is_p1, label, start, true);
+                if (confirmed) {
+                    recent_entries.erase(is_p1);
+                    recent_publications.erase(is_p1);
+                }
+                pending_contact_publication.erase(delayed);
+            }
+        }
+        auto held = pending_handoff.find(is_p1);
+        if (held != pending_handoff.end()) {
+            const auto& start = held->second.started;
+            auto source = is_p1 ? start->p1 : start->p2;
+            auto target = is_p1 ? start->p2 : start->p1;
+            int age = state_log.back()->frame_count - start->frame_count;
+            int wait = source->handoff.resets_at_recovery ?
+                source->handoff.frame + 1 - source->raw_move_timer : HandoffWaitFrames;
+            if (age >= wait || source->move_id != attacker_now->move_id ||
+                receiver_now->move_id != target->move_id) {
+                auto label = held->second.entry;
+                if (source->handoff.resets_at_recovery && age == wait && attacker_now->char_id == source->char_id &&
+                    attacker_now->move_id == source->handoff.target && attacker_now->startup == 0 &&
+                    attacker_now->raw_move_timer == 1 && attacker_now->recovery > 1 &&
+                    receiver_now->char_id == target->char_id && receiver_now->move_id == target->move_id &&
+                    receiver_now->raw_move_timer == target->raw_move_timer + age) {
+                    int fa = receiver_now->frames_til_next_move - attacker_now->frames_til_next_move;
+                    label.fa = (fa > 0 ? "+" : "") + std::to_string(fa);
+                }
+                if (attacker_now->char_id == source->char_id && receiver_now->char_id == target->char_id &&
+                    attacker_now->move_id == source->handoff.target && attacker_now->startup == 0 &&
+                    attacker_now->raw_move_timer == source->raw_move_timer + age &&
+                    attacker_now->actionable_frame > attacker_now->raw_move_timer &&
+                    attacker_now->actionable_frame < attacker_now->recovery &&
+                    receiver_now->move_id == target->move_id && receiver_now->hit_outcome == target->hit_outcome) {
+                    label.fa = get_fa(is_p1, attacker_now, receiver_now);
+                }
+                display_contact(is_p1, label, start, true);
+                pending_handoff.erase(held);
+            }
+        }
         Entry entry;
         bool resolved_heat = false;
 
@@ -288,7 +488,7 @@ public:
             auto source = is_p1 ? started->p1 : started->p2;
             auto target = is_p1 ? started->p2 : started->p1;
             int age = state_log.back()->frame_count - started->frame_count;
-            if (age < 0 || age > 30 || attacker_now->char_id != source->char_id ||
+            if (age < 0 || age > ThrowBreakWaitFrames || attacker_now->char_id != source->char_id ||
                 receiver_now->char_id != target->char_id || attacker_now->move_id != source->move_id ||
                 receiver_now->move_id != target->move_id) {
                 pending_break.erase(broken);
@@ -309,7 +509,7 @@ public:
             auto receiver = get(!is_p1);
             auto target = is_p1 ? started->p2 : started->p1;
             int age = state_log.back()->frame_count - started->frame_count;
-            if (age < 0 || age > 180 || attacker->char_id != source->char_id ||
+            if (age < 0 || age > ProjectileWaitFrames || attacker->char_id != source->char_id ||
                 receiver->char_id != target->char_id ||
                 attacker->move_id == static_cast<int>(MoveInfoEnums::UniversalMoves::STANDING) ||
                 attacker->move_id == static_cast<int>(MoveInfoEnums::UniversalMoves::CROUCHING) ||
@@ -351,7 +551,7 @@ public:
             auto source = is_p1 ? started->p1 : started->p2;
             auto target = is_p1 ? started->p2 : started->p1;
             int age = state_log.back()->frame_count - started->frame_count;
-            if (age < 0 || age > 240 || attacker->char_id != source->char_id ||
+            if (age < 0 || age > HeatWaitFrames || attacker->char_id != source->char_id ||
                 receiver->char_id != target->char_id ||
                 (receiver->move_id != target->move_id && receiver->move_id != heat_recovery_id(target))) {
                 pending_heat.erase(heat);
@@ -374,10 +574,21 @@ public:
         }
         else if (pending_count > 0) {
             auto receiver = get(!is_p1, 0);
+            auto waiting = pending_source.find(is_p1);
+            if (waiting != pending_source.end() && waiting->second &&
+                waiting->second->move_id == attacker_now->move_id &&
+                waiting->second->char_id == attacker_now->char_id &&
+                !waiting->second->forced.targets.empty() &&
+                attacker_now->raw_move_timer >= waiting->second->raw_move_timer &&
+                attacker_now->raw_move_timer <= waiting->second->forced.frame) return;
             if (receiver != nullptr &&
                 (receiver->complex_state == MoveInfoEnums::ComplexMoveStates::BLOCK || pending_count == 1)) {
                 pending.erase(is_p1);
                 entry = build(is_p1, pending_source[is_p1]);
+                if (auto whiff = pending_whiff_estimate.find(is_p1); whiff != pending_whiff_estimate.end()) {
+                    if (!entry.contact) entry = whiff->second;
+                    pending_whiff_estimate.erase(whiff);
+                }
                 pending_source.erase(is_p1);
             }
             else {
@@ -387,11 +598,46 @@ public:
         }
         else if (is_starting_attack(is_p1)) {
             auto source = get(is_p1, 1);
+            if (source && source->attack_exit_frame && attacker_now->move_id == source->move_id &&
+                receiver_now->hit_outcome == MoveInfoEnums::HitOutcome::NONE) {
+                // A later active frame can meet guard after the nominal startup.
+                pending_whiff_estimate[is_p1] = build(is_p1, source);
+                // On the last active tick the block outcome can precede
+                // the defender's actual block animation by one more frame.
+                pending[is_p1] = 3;
+                pending_source[is_p1] = source;
+                return;
+            }
+            if (source && !source->forced.targets.empty() && attacker_now->move_id == source->move_id &&
+                attacker_now->raw_move_timer <= source->forced.frame &&
+                (attacker_now->raw_move_timer == source->forced.frame ||
+                 source->forced.frame <= attacker_now->startup + 2)) {
+                // Contact can precede the fork. Wait through its active frames
+                // even on block, when the normal pending path would emit early.
+                pending[is_p1] = 1;
+                pending_source[is_p1] = source;
+                return;
+            }
             if (source && source->attack_type == MoveInfoEnums::AttackType::SMID) {
                 pending_projectile[is_p1] = { state_log.back(), source };
                 return;
             }
             auto receiver = get(!is_p1, 0);
+            // A late active-frame hit can apply damage while the defender is
+            // still ticking their idle animation. Its recovery is not hitstun.
+            if (target_before && receiver->move_id == target_before->move_id &&
+                (receiver->move_id == static_cast<int>(MoveInfoEnums::UniversalMoves::STANDING) ||
+                 receiver->move_id == static_cast<int>(MoveInfoEnums::UniversalMoves::CROUCHING)) &&
+                target_before->hit_outcome == MoveInfoEnums::HitOutcome::NONE &&
+                (receiver->hit_outcome == MoveInfoEnums::HitOutcome::NORMAL_HIT_STANDING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::NORMAL_HIT_CROUCHING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::COUNTER_HIT_STANDING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::COUNTER_HIT_CROUCHING) &&
+                receiver->damage_taken > target_before->damage_taken) {
+                pending[is_p1] = 1;
+                pending_source[is_p1] = source;
+                return;
+            }
             if (is_block_transition(receiver)) {
                 // the first blocked frame can still be a walk/guard state;
                 // wait for the actual block reaction so fa is measured on it
@@ -425,6 +671,16 @@ public:
         }
 
         auto receiver = get(!is_p1);
+        if (entry.forced_continuation) {
+            recent_entries.erase(is_p1);
+            recent_publications.erase(is_p1);
+            if (entry.contact) {
+                const auto& camera = state_log.back()->camera;
+                const auto anchor = entry.flying_origin && camera ? camera->project(*entry.flying_origin) : std::nullopt;
+                overlay::AddFlyingText("", anchor, entry.hit_type, entry.flying_origin);
+            }
+            return;
+        }
         if (!resolved_heat && is_heat_reaction(receiver)) {
             // Earlier string hits must not consume the Heat publication and
             // revise their labels as well as the pending engager label.
@@ -442,6 +698,56 @@ public:
         }
 
         if (!entry.fa.empty()) {
+            using Outcome = MoveInfoEnums::HitOutcome;
+            bool hit = receiver->hit_outcome == Outcome::NORMAL_HIT_STANDING ||
+                       receiver->hit_outcome == Outcome::NORMAL_HIT_CROUCHING;
+            bool delayed_hit = current->contact_handoff.delayed_hit && hit;
+            if (hit && receiver->wall_reaction.target >= 0 && current->startup > 0 &&
+                receiver->raw_move_timer <= receiver->wall_reaction.end) {
+                recent_entries.erase(is_p1);
+                recent_publications.erase(is_p1);
+                pending_wall[is_p1] = {state_log.back(), entry};
+                return;
+            }
+            if (current->contact_handoff.target >= 0 && current->raw_move_timer <= current->contact_handoff.frame &&
+                (delayed_hit || (!current->contact_handoff.delayed_hit &&
+                 current->contact_handoff.frame - current->raw_move_timer <= 2 &&
+                 (receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::COUNTER_HIT_STANDING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::COUNTER_HIT_CROUCHING ||
+                 (current->contact_handoff.buffered_target >= 0 && hit))))) {
+                // This contact owns the next publication, even while its
+                // label is held. Do not revise the preceding string hit.
+                recent_entries.erase(is_p1);
+                recent_publications.erase(is_p1);
+                pending_contact_publication[is_p1] = {state_log.back(), entry};
+                return;
+            }
+            int ticks = current->handoff.frame + 1 - current->raw_move_timer;
+            if (entry.contact && current->startup > 0 && current->raw_move_timer > 1 &&
+                current->handoff.target >= 0 && ticks >= 1 &&
+                ticks <= (current->handoff.resets_at_recovery ? ContactWaitFrames : HandoffWaitFrames) &&
+                !pending_handoff.contains(is_p1)) {
+                pending_handoff[is_p1] = {state_log.back(), entry};
+                return;
+            }
+            bool from_strike = current->startup > 0 || (previous && previous->startup > 0 &&
+                previous->raw_move_timer == previous->startup && previous->move_id != current->move_id &&
+                current->raw_move_timer == previous->raw_move_timer + 1);
+            display_contact(is_p1, entry, state_log.back(), from_strike);
+        }
+
+        try {
+            console::p1 = get(true, 0);
+            console::p2 = get(false, 0);
+        }
+        catch (...) {
+            console::AddLogError("exception");
+        }
+    }
+
+    void display_contact(bool is_p1, const Entry& entry, const std::shared_ptr<GameSnapshot>& start, bool from_strike) {
             console::AddLog(std::format("{} char: {}({}) move_id:{} hit_type:{} complex_state:{} fa:{}",
                 (entry.is_player ? "p1: " : "p2: "),
                 entry.char_name,
@@ -456,21 +762,16 @@ public:
                 ? camera->project(*entry.flying_origin) : std::nullopt;
             auto text_id = overlay::AddFlyingText(entry.fa, anchor, entry.contact ? entry.hit_type : "",
                 entry.flying_origin);
-            recent_entries[is_p1] = { state_log.back(), entry, text_id };
+            recent_entries[is_p1] = { start, entry, text_id };
             finished_attacks.erase(is_p1);
-            recent_publications[is_p1] = { recent_entries[is_p1], get(is_p1) };
-        }
-
-        try {
-            console::p1 = get(true, 0);
-            console::p2 = get(false, 0);
-        }
-        catch (...) {
-            console::AddLogError("exception");
-        }
+            recent_publications[is_p1] = { recent_entries[is_p1], get(is_p1), from_strike };
     }
 
     static bool is_heat_reaction(const std::shared_ptr<PlayerSnapshot>& player) {
+        // A blocked Heat Dash can use the same reaction ID as a Heat Engager
+        // hit in a different moveset. No engager run-in follows a block.
+        if (player->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+            player->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING) return false;
         using Moves = MoveInfoEnums::UniversalMoves;
         int move_id = player->move_id;
         // These reaction paths are shared (verified against Lars and Jin).
@@ -510,6 +811,10 @@ public:
         entry.char_id = int(identity->char_id);
         entry.char_name = MoveInfoEnums::SafeEnum<MoveInfoEnums::CharacterCodes>::to_string(identity->char_id);
         entry.is_player = is_p1;
+        entry.forced_continuation = current->char_id == identity->char_id && current->startup > 0 &&
+            current->raw_move_timer > identity->forced.frame && current->raw_move_timer <= current->startup &&
+            std::find(identity->forced.targets.begin(), identity->forced.targets.end(), current->move_id) !=
+                identity->forced.targets.end();
         entry.move_id = std::to_string(identity->move_id);
         entry.fa = get_fa(is_p1, attacker, receiver, attacker == current);
         entry.complex_state = MoveInfoEnums::SafeEnum<MoveInfoEnums::ComplexMoveStates>::to_string(receiver->complex_state);
@@ -529,7 +834,7 @@ public:
         // attack. Heat entries already preserve the origin in their Entry.
         if (source) {
             for (auto it = state_log.rbegin(); it != state_log.rend(); ++it) {
-                if (now - (*it)->frame_count > 180) break;
+                if (now - (*it)->frame_count > ProjectileWaitFrames) break;
                 if ((is_p1 ? (*it)->p1 : (*it)->p2) == source) {
                     first_frame = (*it)->frame_count;
                     break;
@@ -597,23 +902,69 @@ public:
             receiver->complex_state != MoveInfoEnums::ComplexMoveStates::BLOCK;
     }
 
+    static bool uses_attack_exit(const std::shared_ptr<PlayerSnapshot>& attacker,
+        const std::shared_ptr<PlayerSnapshot>& receiver) {
+        using Outcome = MoveInfoEnums::HitOutcome;
+        auto outcome = receiver->hit_outcome;
+        return attacker->attack_exit_frame > 0 && attacker->attack_exit_frame > attacker->raw_move_timer &&
+            (outcome == Outcome::BLOCKED_STANDING || outcome == Outcome::BLOCKED_CROUCHING ||
+             outcome == Outcome::NORMAL_HIT_STANDING || outcome == Outcome::NORMAL_HIT_CROUCHING ||
+             outcome == Outcome::COUNTER_HIT_STANDING || outcome == Outcome::COUNTER_HIT_CROUCHING);
+    }
+
     std::string get_fa(bool is_p1,
         std::shared_ptr<PlayerSnapshot> attacker,
         std::shared_ptr<PlayerSnapshot> receiver,
         bool use_raw_receiver = true) {
+        // A blocked attack may recoil into a new animation with its own
+        // recovery. A fresh signed pair matching both live timers is more
+        // reliable than inferring an actionable frame from the parent.
+        if (use_raw_receiver && attacker->startup == 0 &&
+            (receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+             receiver->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING)) {
+            auto previous = get(is_p1, 1);
+            int raw = receiver->frames_til_next_move - attacker->frames_til_next_move;
+            if (previous && attacker->published_frame_advantage != previous->published_frame_advantage &&
+                attacker->published_frame_advantage == raw &&
+                int64_t(receiver->published_frame_advantage) == -int64_t(raw))
+                return (raw > 0 ? "+" : "") + std::to_string(raw);
+        }
         if (attacker->attack_type == MoveInfoEnums::AttackType::THROW) {
             // Connected throw animations lock both sides even with outcome NONE.
             int advantage = receiver->frames_til_next_move - attacker->frames_til_next_move;
             return (advantage > 0 ? "+" : "") + std::to_string(advantage);
         }
         if (receiver->simple_state == MoveInfoEnums::SimpleMoveStates::KNOCKDOWN) {
+            if (use_raw_receiver && receiver->ground_endpoint && receiver->frames_til_next_move > 0 &&
+                attacker->startup > 0 && attacker->frames_til_next_move > 0 &&
+                (receiver->hit_outcome == MoveInfoEnums::HitOutcome::NORMAL_HIT_STANDING ||
+                 receiver->hit_outcome == MoveInfoEnums::HitOutcome::NORMAL_HIT_CROUCHING)) {
+                // Only use the numeric endpoint for a confirmed automatic
+                // finisher, not for arbitrary knockdowns or wake-up options.
+                for (int i = 1; i <= StanceSearchFrames; ++i) {
+                    auto parent = get(is_p1, i);
+                    if (!parent || parent->char_id != attacker->char_id ||
+                        parent->raw_move_timer != attacker->raw_move_timer - i) break;
+                    if (parent->move_id == attacker->move_id) continue;
+                    if (parent->contact_handoff.forced_route && parent->contact_handoff.target == attacker->move_id &&
+                        parent->raw_move_timer == parent->contact_handoff.frame) {
+                        int value = receiver->frames_til_next_move - attacker->frames_til_next_move;
+                        return (value > 0 ? "+" : "") + std::to_string(value);
+                    }
+                    break;
+                }
+            }
             return "KND";
         }
         else if (receiver->hit_outcome == MoveInfoEnums::HitOutcome::JUGGLE) {
             return "JGL";
         }
         else {
-            int time_till_recovery_p1 = get_frames_til_next_move(is_p1, attacker, use_raw_receiver ? 0 : 1);
+            int frames_ago = use_raw_receiver ? 0 : 1;
+            auto stance = stance_block_remaining(is_p1, attacker, receiver, frames_ago);
+            int time_till_recovery_p1 = stance ? *stance : get_frames_til_next_move(is_p1, attacker, frames_ago);
+            if (uses_attack_exit(attacker, receiver))
+                time_till_recovery_p1 = attacker->attack_exit_frame - attacker->raw_move_timer;
             int time_till_recovery_p2;
             if (receiver->hit_outcome == MoveInfoEnums::HitOutcome::NONE) {
                 time_till_recovery_p2 = 0;
@@ -665,22 +1016,34 @@ public:
     }
 
     std::optional<std::pair<std::shared_ptr<PlayerSnapshot>, int>> find_stance_attack(
-        bool is_p1, const std::shared_ptr<PlayerSnapshot>& attacker, int frames_ago) {
+        bool is_p1, const std::shared_ptr<PlayerSnapshot>& attacker, int frames_ago,
+        bool metadata_endpoint = false) {
         if (attacker->startup != 0 || attacker->hit_outcome != MoveInfoEnums::HitOutcome::NONE ||
             attacker->stun_state != MoveInfoEnums::StunStates::NONE) {
             return std::nullopt;
         }
-        for (int extra = 1; extra <= 60; ++extra) {
+        for (int extra = 1; extra <= StanceSearchFrames; ++extra) {
             int elapsed = frames_ago + extra;
             auto attack = get(is_p1, elapsed);
             if (!attack) return std::nullopt;
             if (attack->move_id == attacker->move_id || attack->startup == 0) continue;
-            if (attacker->recovery <= attack->recovery || attacker->raw_move_timer > elapsed) {
+            if ((!metadata_endpoint && attacker->recovery <= attack->recovery) ||
+                attacker->raw_move_timer > elapsed) {
                 return std::nullopt;
             }
             return std::make_pair(attack, elapsed);
         }
         return std::nullopt;
+    }
+
+    std::optional<int> stance_block_remaining(bool is_p1,
+        const std::shared_ptr<PlayerSnapshot>& attacker,
+        const std::shared_ptr<PlayerSnapshot>& receiver, int frames_ago) {
+        if (attacker->neutral_attack_frame <= 0 || attacker->neutral_attack_frame >= attacker->recovery ||
+            (receiver->hit_outcome != MoveInfoEnums::HitOutcome::BLOCKED_STANDING &&
+             receiver->hit_outcome != MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING)) return std::nullopt;
+        if (!find_stance_attack(is_p1, attacker, frames_ago, true)) return std::nullopt;
+        return attacker->neutral_attack_frame - attacker->raw_move_timer;
     }
 
     int get_frames_til_next_move(bool is_p1, const std::shared_ptr<PlayerSnapshot>& attacker, int frames_ago) {

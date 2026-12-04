@@ -176,6 +176,8 @@
     <ClInclude Include="TekkenBot\GameLog.h" />
     <ClInclude Include="TekkenBot\ActionFrameStore.h" />
     <ClInclude Include="TekkenBot\GameReader.h" />
+    <ClInclude Include="TekkenBot\CancelFormat.h" />
+    <ClInclude Include="TekkenBot\StanceMetadata.h" />
     <ClInclude Include="TekkenBot\GameSnapshot.h" />
     <ClInclude Include="TekkenBot\ThrowTimeline.h" />
     <ClInclude Include="TekkenBot\ThrowMetadata.h" />

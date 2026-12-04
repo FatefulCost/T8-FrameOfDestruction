@@ -22,6 +22,8 @@ namespace overlay {
         std::cout << current_frame << '\t' << text << '\n';
         return next_id;
     }
+    uint64_t AddPublishedFlyingText(const std::string& text, const std::optional<ScreenAnchor>&,
+        const std::optional<WorldPoint>&) { return AddFlyingText(text); }
     void UpdateFlyingText(uint64_t id, const std::string& text) {
         assert(texts.count(id) == 1);
         texts[id] = text;
@@ -87,6 +89,8 @@ int main(int argc, char** argv) {
                 fields[name] = GameReader::get_4_bytes_from_data_block(bytes, 0);
             }
             player = std::make_shared<PlayerSnapshot>(fields);
+            if (fields.contains("neutral_attack_frame"))
+                player->neutral_attack_frame = fields.at("neutral_attack_frame");
         }
         if (!tested_persistence) {
             test_persistence(players[0]);

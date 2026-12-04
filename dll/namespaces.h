@@ -135,6 +135,8 @@ namespace overlay {
         const std::string& hitType = "",
         const std::optional<WorldPoint>& worldOrigin = std::nullopt);
     extern void SetCamera(const std::optional<CameraSnapshot>& camera);
+    uint64_t AddPublishedFlyingText(const std::string& text, const std::optional<ScreenAnchor>& anchor,
+        const std::optional<WorldPoint>& origin);
     extern void UpdateFlyingText(uint64_t id, const std::string& text);
 }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include "CancelFormat.h"
 #include <cstdint>
 #include <vector>
 
@@ -15,40 +16,42 @@ struct ThrowBreakRule {
 // incomplete list is discarded rather than publishing a partial requirement.
 template<class Read>
 std::vector<ThrowBreakRule> ReadThrowRules(uintptr_t move, Read read) {
+    using namespace cancel_format;
     std::vector<ThrowBreakRule> rules;
     uintptr_t cancels = 0;
-    if (!move || !read(move + 0x98, &cancels, sizeof(cancels)) || !cancels) return {};
-    for (int i = 0; i < 128; ++i) {
-        const auto p = cancels + i * 0x28;
+    if (!move || !read(move + MoveListOffset, &cancels, sizeof(cancels)) || !cancels) return {};
+    for (int i = 0; i < ListScanLimit; ++i) {
+        const auto p = cancels + i * RecordBytes;
         uint64_t command = 0;
         uintptr_t requirements = 0;
-        if (!read(p, &command, 8) || !read(p + 8, &requirements, 8)) return {};
-        if (command == 0x8000) return rules;
-        if ((command != 0 && command != 0x4000000300000000ULL) || !requirements) continue;
+        if (!read(p, &command, sizeof(command)) ||
+            !read(p + offsetof(Cancel, requirements), &requirements, sizeof(requirements))) return {};
+        if (command == EndCommand) return rules;
+        if ((command != 0 && command != NeutralButton(BothPunches)) || !requirements) continue;
         ThrowBreakRule rule;
         bool supported = true, terminated = false, ground_marker = false;
         for (int j = 0; j < 64; ++j) {
             uint32_t pair[2]{};
-            if (!read(requirements + j * 0x14, pair, sizeof(pair))) return {};
-            if (pair[0] == 0x44c) { terminated = true; break; }
+            if (!read(requirements + j * RequirementBytes, pair, sizeof(pair))) return {};
+            if (pair[0] == req::End) { terminated = true; break; }
             switch (pair[0]) {
-            case 0x1af:
+            case req::GroundSelector:
                 if (rule.ground_selector || pair[1] < 1 || pair[1] > 3) supported = false;
                 rule.ground_selector = pair[1];
                 break;
-            case 0x840d:
+            case req::GroundMarker:
                 if (ground_marker || pair[1] != 1) supported = false;
                 ground_marker = true;
                 break;
-            case 0x1cc: case 0x1cd:
+            case req::OnCounter: case req::OffCounter:
                 if (pair[1] || rule.counter != -1) supported = false;
-                rule.counter = pair[0] == 0x1cc ? 1 : 0;
+                rule.counter = pair[0] == req::OnCounter ? 1 : 0;
                 break;
-            case 0x83: case 0x84: case 0x85:
+            case req::BreakOne: case req::BreakTwo: case req::BreakBoth:
                 if (pair[1] || rule.buttons) supported = false;
-                rule.buttons = 1 << (pair[0] - 0x83);
+                rule.buttons = 1 << (pair[0] - req::BreakOne);
                 break;
-            case 0x87:
+            case req::SpecialBreak:
                 if ((pair[1] != 5 && pair[1] != 3) || rule.buttons) supported = false;
                 rule.buttons = pair[1] == 3 ? 4 : 1;
                 rule.held = pair[1] == 5;
@@ -66,8 +69,10 @@ std::vector<ThrowBreakRule> ReadThrowRules(uintptr_t move, Read read) {
         if (!supported || !rule.buttons) continue;
         if (command != 0 && !rule.tackle) continue;
         uint16_t target = 0;
-        if (!read(p + 0x18, &rule.start, 4) || !read(p + 0x1c, &rule.end, 4) ||
-            !read(p + 0x20, &rule.transition, 4) || !read(p + 0x24, &target, 2)) return {};
+        if (!read(p + offsetof(Cancel, start), &rule.start, sizeof(rule.start)) ||
+            !read(p + offsetof(Cancel, end), &rule.end, sizeof(rule.end)) ||
+            !read(p + offsetof(Cancel, transition), &rule.transition, sizeof(rule.transition)) ||
+            !read(p + offsetof(Cancel, target), &target, sizeof(target))) return {};
         rule.target = target;
         if (rule.ground_selector && (rule.start != 1 || rule.end != 1 || rule.transition != 1)) continue;
         if (rule.start < 1 || (rule.start != 1 && !rule.tackle) || rule.end < rule.start || rule.end > 120 ||

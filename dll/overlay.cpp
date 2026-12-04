@@ -234,16 +234,16 @@ namespace overlay {
         );
     }
 
-    uint64_t AddFlyingText(const std::string& text, const std::optional<ScreenAnchor>& anchor,
-        const std::string& hitType, const std::optional<WorldPoint>& worldOrigin) {
+    static uint64_t StartFlyingText(const std::string& text, const std::optional<ScreenAnchor>& anchor,
+        const std::string& hitType, const std::optional<WorldPoint>& worldOrigin, bool publication) {
         if (!menu::frameAdvantageHints.enabled) {
             return 0;
         }
 
         const auto display = ImGui::GetIO().DisplaySize;
         if (display.x <= 0 || display.y <= 0) return 0;
-        const bool locked = menu::frameAdvantageHints.lockToWorld;
-        const bool spatial = locked || menu::frameAdvantageHints.startPositionMode == 1;
+        const bool locked = publication ? worldOrigin.has_value() : menu::frameAdvantageHints.lockToWorld;
+        const bool spatial = publication || locked || menu::frameAdvantageHints.startPositionMode == 1;
         ImVec2 startPosition(display.x * 0.5f, display.y * 0.5f);
         int randomNumX = 0, randomNumY = 0;
         if (!spatial) {
@@ -266,7 +266,7 @@ namespace overlay {
         if (menu::frameAdvantageHints.debugInfo) {
             console::AddLog(std::format("AddFlyingText startPosition {} {} randomNum {} {}", startPosition.x, startPosition.y, randomNumX, randomNumY));
         }
-        ImColor color = getColor(text);
+        ImColor color = text.empty() ? ImColor(255, 255, 255) : getColor(text);
         static uint64_t nextId = 0;
         const uint64_t id = ++nextId;
         flyingTexts.push_back({
@@ -297,6 +297,18 @@ namespace overlay {
         return id;
     }
 
+    uint64_t AddFlyingText(const std::string& text, const std::optional<ScreenAnchor>& anchor,
+        const std::string& hitType, const std::optional<WorldPoint>& worldOrigin) {
+        return StartFlyingText(text, anchor, hitType, worldOrigin, false);
+    }
+
+    uint64_t AddPublishedFlyingText(const std::string& text, const std::optional<ScreenAnchor>& anchor,
+        const std::optional<WorldPoint>& origin) {
+        if (anchor && origin && std::abs(anchor->horizontal) <= 1 && std::abs(anchor->vertical) <= 1)
+            return StartFlyingText(text, anchor, "", origin, true);
+        return StartFlyingText(text, std::nullopt, "", std::nullopt, true);
+    }
+
     void UpdateFlyingText(uint64_t id, const std::string& value) {
         if (id == 0) return;
         for (auto& text : flyingTexts) {
@@ -310,7 +322,7 @@ namespace overlay {
     }
 
     void DrawTextWithOutline(ImDrawList* drawList, ImFont* font, const FlyingText& text) {
-        if (text.text == "JGL" || text.text == "KND") return;
+        if (text.text.empty() || text.text == "JGL" || text.text == "KND") return;
         ImVec4 outline = text.outlineColor.Value;
         outline.w = text.alpha;
         if (msdftext::AddText(text.text, text.position, text.fontSize, text.centered,
@@ -369,7 +381,8 @@ namespace overlay {
 
             const auto& ring = menu::frameAdvantageHints.hitRing;
             if (visible && ring.enabled && text.ringType >= 0 && text.alpha > 0.0f) {
-                const ImVec2 size = font->CalcTextSizeA(text.fontSize, FLT_MAX, 0.0f, text.text.c_str());
+                const ImVec2 size = text.text.empty() ? ImVec2(text.fontSize, text.fontSize) :
+                    font->CalcTextSizeA(text.fontSize, FLT_MAX, 0.0f, text.text.c_str());
                 ImVec2 center = text.position;
                 if (!text.centered) {
                     center.x += size.x * 0.5f;

@@ -12,10 +12,14 @@ namespace console {
     void AddLogError(const std::string& text) { throw std::runtime_error(text); }
 }
 namespace overlay {
+    void UpdateThrowTimeline(int, const ThrowTimeline&) {}
+    void ClearThrowTimelines() {}
     static uint64_t count = 0;
     uint64_t AddFlyingText(const std::string&, const std::optional<ScreenAnchor>&, const std::string&,
         const std::optional<WorldPoint>&) { return ++count; }
     void UpdateFlyingText(uint64_t, const std::string&) {}
+    uint64_t AddPublishedFlyingText(const std::string&, const std::optional<ScreenAnchor>&,
+        const std::optional<WorldPoint>&) { return ++count; }
 }
 
 static std::shared_ptr<PlayerSnapshot> player() {
@@ -66,6 +70,14 @@ static void test_origins(bool swap) {
 }
 
 static void test_projection() {
+    GameSnapshot frame(player(), player(), 0, false);
+    frame.p1->body_position = WorldPoint{-300, 1400, 1000};
+    assert(!frame.fighter_midpoint());
+    frame.p2->body_position = WorldPoint{100, 1000, 2000};
+    const WorldPoint midpoint{-100, 1200, 1500};
+    assert(frame.fighter_midpoint() == midpoint);
+    std::swap(frame.p1, frame.p2);
+    assert(frame.fighter_midpoint() == midpoint);
     CameraSnapshot camera;
     // Camera looking along Unreal +X, +Z up, horizontal FOV 90, aspect 16:9.
     camera.view[2] = camera.view[4] = camera.view[9] = camera.view[15] = 1;

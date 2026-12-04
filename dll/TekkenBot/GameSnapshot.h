@@ -12,6 +12,7 @@
 #include "ConfigParser.h"
 #include "SpatialPosition.h"
 #include "ThrowMetadata.h"
+#include "StanceMetadata.h"
 
 #undef max
 #undef min
@@ -26,6 +27,7 @@ struct Entry {
     std::string complex_state;
     std::optional<WorldPoint> flying_origin;
     bool contact = false;
+    bool forced_continuation = false;
 };
 
 class PlayerSnapshot {
@@ -40,6 +42,13 @@ public:
     int raw_move_timer;
     int recovery;
     int actionable_frame;
+    int neutral_attack_frame = 0;
+    ForcedContinuation forced;
+    AutoHandoff handoff;
+    AutoHandoff contact_handoff;
+    WallReaction wall_reaction;
+    bool ground_endpoint = false;
+    int attack_exit_frame = 0; // First actionable tick; zero if the moveset layout is unknown.
     int published_frame_advantage;
     int frames_til_next_move;
     MoveInfoEnums::CharacterCodes char_id;
@@ -49,6 +58,7 @@ public:
     MoveInfoEnums::StunStates stun_state;
     MoveInfoEnums::HitOutcome hit_outcome;
     std::optional<WorldPoint> contact_position;
+    std::optional<WorldPoint> body_position;
     std::optional<WorldPoint> attack_hitbox_position;
     bool throw_fields_valid = false;
     bool ground_buffer_valid = false;
@@ -106,6 +116,13 @@ public:
     int frame_count;
     bool facing_bool;
     std::optional<CameraSnapshot> camera;
+
+    std::optional<WorldPoint> fighter_midpoint() const {
+        const auto& a = p1->body_position;
+        const auto& b = p2->body_position;
+        if (!a || !b || !a->valid() || !b->valid()) return std::nullopt;
+        return WorldPoint{(a->x + b->x) * .5f, (a->y + b->y) * .5f, (a->z + b->z) * .5f};
+    }
 
     GameSnapshot(std::shared_ptr<PlayerSnapshot> p1,
         std::shared_ptr<PlayerSnapshot> p2,
