@@ -1,6 +1,6 @@
 ---
 name: update-tekken-addresses
-description: Update memory_address.ini after a Tekken 8 patch: discover and validate frame, player, throw, camera, match voice, Fight Lounge and custom-room roster addresses using Cheat Engine MCP, verify captures with production readers/replay tests, and deploy the updated configuration.
+description: Update Tekken 8 addresses in two stages. First migrate and live-test tools/practice on the current build. Then use those helpers and Cheat Engine MCP to update memory_address.ini, verify frame, throw, camera and voice data with production readers, and deploy.
 ---
 
 # Updating Tekken 8 Addresses
@@ -16,6 +16,8 @@ paths are relative to this skill's directory.
 ## Read first
 
 - **repo:** `AGENTS.md`, `config/memory_address.ini`.
+- **repo:** `tools/practice/README.md` (Practice controls and HUD capture) and
+  `tools/practice/hud-fa.md` (calculation, publication and panel evidence).
 - **repo:** `dll/TekkenBot/GameReader.h`, `dll/TekkenBot/GameSnapshot.h`,
   `dll/TekkenBot/MoveInfoEnums.h`.
 - **repo:** `dll/VoiceChat/MemoryLayout.h`, `dll/VoiceChat/PlayerIdentityReader.cpp`,
@@ -34,7 +36,7 @@ Historical RVAs, structure sizes, move IDs, and frame advantages are not evidenc
 for a new build. Treat the current INI as a starting hypothesis and the reader
 code as the specification of how the mod interprets that configuration.
 
-## 1. Preparation
+## 1. Migrate tools/practice first
 
 1. Establish the game version, mode, characters, and selected P1/P2 side.
    Practice mode with two different characters is a useful starting point.
@@ -43,8 +45,14 @@ code as the specification of how the mod interprets that configuration.
 3. Attach CE MCP to the current `Polaris-Win64-Shipping.exe`. Verify the PID,
    module base, and readable PE header. Reattach after a process restart;
    previously observed heap addresses are no longer valid.
-4. Use memory reads for discovery. Have the user prepare controlled in-game
-   scenarios. Avoid enabling research hooks when reading alone is sufficient.
+4. Before editing the INI, inventory the build-dependent addresses in
+   **repo:** `tools/practice`: start with `memory.py` (settings and HUD),
+   `fight_input.py` (local pad, side, shortcuts and rollback clock), and search
+   the other helpers for copies of changed RVAs, offsets, strides and guards.
+   Resolve candidates using CE reads and observable changes from foreground
+   input or Practice menus. Update the helper sources and their documented
+   build together. Only update the PE guard after confirming the layouts it
+   protects; a matching timestamp alone does not validate a write target.
 5. Maintain an evidence table: section/key, old offset, candidate, type/width,
    P1/P2 base, observation, and validation status. Store captures outside the
    repository; keep a concise evidence report without real Steam IDs or large
@@ -54,10 +62,23 @@ code as the specification of how the mod interprets that configuration.
    captured identities before finishing. Synthetic fixtures must be clearly
    marked; keep raw diagnostic logs outside the repository.
 
+**Required handoff:** Run the updated helpers from **repo:** `tools/practice`
+in a live fight. Check the dummy settings reported by `py memory.py state`
+against the menu, then perform a close-range jab with
+`py agent.py --input practice play "u:3 -:60"` using the verified bindings.
+Confirm the local fighter acted, input returned to neutral, and changing the
+dummy from standing to guarding changes its response. Restore the settings.
+Do not use FA agreement as a handoff criterion: check it only after updating
+`config/memory_address.ini`. Record the build and results, including pointers that
+were revalidated unchanged. If this check fails, repair the helpers first;
+do not start the INI migration until the controls and settings work.
+
 ## 2. Pointer chains and rollback storage
 
-Work in this order: `player_data_pointer_offset`, frame stride, P2 offset,
-then `frame_count`.
+After the Practice handoff passes, start updating **repo:** `config/memory_address.ini`.
+Use the verified helpers to drive controlled actions and collect independent
+HUD observations while locating candidate fields with CE. Work in this order:
+`player_data_pointer_offset`, frame stride, P2 offset, then `frame_count`.
 
 - Follow the reader's exact chain semantics: start at the executable base and
   read a QWORD at `pointer + offset` at every step, including the last one.
@@ -81,6 +102,16 @@ Request one clear scenario, collect a bounded capture, and inspect it before
 asking for the next action. Verify what actually happened: guarding may not
 have been enabled, or the recorded input may represent a different move.
 
+Run the Practice helpers from **repo:** `tools/practice`. Their own HUD,
+settings and input paths are build-dependent. During discovery, collect HUD
+samples as reference data; defer the FA comparison until step 6. Record the
+original settings. For a block control, set
+`py memory.py set --dummy block --counter off`; start
+`py memory.py watch --seconds 10` in another terminal **before** the move,
+then use `py agent.py --input practice play "u:3 -:60"` for a mapped jab
+at close range. Check facing, bindings and actual contact. Repeat on hit
+and whiff, then restore settings.
+
 | Scenario | Fields to validate |
 | --- | --- |
 | Idle, movement, individual buttons | Character/move IDs, timer, input direction/buttons |
@@ -95,6 +126,19 @@ have been enabled, or the recorded input may represent a different move.
 
 Key checks:
 
+- `[FrameAdvantage] published_slot` (`0x1CA0` on the documented build) is
+  a fighter-relative offset in **each rollback record**, not a module RVA
+  or a signed DWORD. Read the full
+  16-byte slot (key at +0, encoded payload at +8) on each side of the
+  same frame using `GameReader::decode_fa_slot`. Distinguish invalid or
+  unreadable data from decoded `1000` (blank) and `0` (even).
+  To relocate it, trace the publication feeding the Practice panel as
+  described in `tools/practice/hud-fa.md` (repo root); the intermediate
+  calculation and `PlayerDataAddress.published_frame_advantage` are not
+  substitutes. For the post-update check in step 6, capture a fresh
+  opposite-signed pair at contact and allow for panel refresh. Include a blank-to-number case
+  (e.g. a Heat Engager run-in) and a whiff control: a cached pair that did
+  not change at this contact is not evidence of a new publication.
 - For ordinary contact, compare published FA with
   `(receiver.recovery - receiver.timer) - (attacker.recovery - attacker.timer)`.
   For a verified stance transition, use its published actionable endpoint.
@@ -195,13 +239,18 @@ Follow `references/room-voice-addresses.md` for the exact layouts and commands.
    limitations. Remove stale alternatives for changed fields. Keep address-only
    voice changes in the INI and structural changes in the relevant reader or
    validator.
-2. Convert fresh captures using offsets from the **updated INI**. Run production
+2. Restart the production reader with the **updated INI**. Repeat the same
+   block, hit, whiff and stance trials in Practice, recording the visible HUD,
+   `memory.py watch`, and the reader output. Compare FA for the same fighter
+   and contact now, including blank values and later revisions. If they differ,
+   distinguish a HUD sampler mismatch from a production reader mismatch before
+   changing offsets. Convert fresh captures using the updated INI. Run production
    replay in both orientations and compare expected values/events. Output or an
    exit code of zero alone is not a result comparison.
 3. Historical replays validate algorithms, not new memory addresses. Capture
    gaps preclude frame-perfect timing claims. Validate action-frame learning
-   independently of potentially stale `actionable_frames.json` data, preserving
-   the user's existing file.
+   in a fresh reader session so earlier in-memory observations cannot mask
+   a broken address.
 4. For C++ changes, build `Release|x64` with MSVC v143 and the Windows SDK, then
    run the affected headless tests with assertions enabled. Consult the test
    documentation for commands and external prerequisites.

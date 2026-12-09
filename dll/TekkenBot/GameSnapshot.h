@@ -45,11 +45,16 @@ public:
     int neutral_attack_frame = 0;
     ForcedContinuation forced;
     AutoHandoff handoff;
+    AttackRoutes attack_routes;
     AutoHandoff contact_handoff;
     WallReaction wall_reaction;
     bool ground_endpoint = false;
+    RecoveryExit recovery_exit;
+    int knockdown_check_end = 0;
     int attack_exit_frame = 0; // First actionable tick; zero if the moveset layout is unknown.
     int published_frame_advantage;
+    static constexpr int BlankFA = 1000;
+    std::optional<int> native_fa; // BlankFA is a valid publication; nullopt means unreadable.
     int frames_til_next_move;
     MoveInfoEnums::CharacterCodes char_id;
     MoveInfoEnums::ThrowTechs throw_tech;

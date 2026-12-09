@@ -2,10 +2,10 @@
 #include <fstream>
 #include <sstream>
 #include <algorithm>
-#include <map>       // Добавляем для std::map
-#include <vector>    // Добавляем для std::vector
-#include <cctype>    // Для ::isspace
-#include <cstdint>   // Для uintptr_t
+#include <map>       // std::map
+#include <vector>    // std::vector
+#include <cctype>    // ::isspace
+#include <cstdint>   // uintptr_t
 
 
 class ConfigParser {
@@ -18,10 +18,10 @@ private:
         std::string token;
 
         while (std::getline(iss, token, ' ')) {
-            // Удаляем возможные пробелы и пустые токены
+            // Strip whitespace and skip empty tokens.
             token.erase(std::remove_if(token.begin(), token.end(), ::isspace), token.end());
             if (!token.empty()) {
-                // Преобразуем hex строку в uintptr_t
+                // Parse the hexadecimal string as a uintptr_t.
                 uintptr_t num;
                 std::stringstream ss;
                 ss << std::hex << token;
@@ -43,21 +43,21 @@ public:
         std::string line;
 
         while (std::getline(file, line)) {
-            // Удаляем комментарии
+            // Strip comments.
             line = line.substr(0, line.find_first_of("#;"));
-            // Удаляем пробелы по краям
+            // Trim leading and trailing whitespace.
             line.erase(0, line.find_first_not_of(" \t"));
             line.erase(line.find_last_not_of(" \t") + 1);
 
             if (line.empty()) continue;
 
-            // Обработка секций [section]
+            // Parse [section] headers.
             if (line.front() == '[' && line.back() == ']') {
                 current_section = line.substr(1, line.size() - 2);
                 continue;
             }
 
-            // Обработка ключ=значение
+            // Parse key=value pairs.
             size_t delimiter_pos = line.find('=');
             if (delimiter_pos != std::string::npos) {
                 std::string key = line.substr(0, delimiter_pos);

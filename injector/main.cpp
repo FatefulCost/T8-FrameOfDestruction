@@ -4,7 +4,7 @@
 #include <tlhelp32.h>
 #include <vector>
 
-// Включаем поддержку filesystem для C++17
+// Enable C++17 filesystem support.
 #ifdef __cplusplus
 #if __cplusplus >= 201703L
 #include <filesystem>
@@ -45,7 +45,7 @@ private:
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &hToken))
             return false;
 
-        // Используем широкие строки для Unicode
+        // Use wide strings for Unicode paths.
         if (!LookupPrivilegeValueW(NULL, L"SeDebugPrivilege", &tkp.Privileges[0].Luid)) {
             CloseHandle(hToken);
             return false;
@@ -97,14 +97,14 @@ public:
             return false;
         }
 
-        // Проверка существования DLL без filesystem
+        // Check whether the DLL exists without using std::filesystem.
         DWORD fileAttrib = GetFileAttributesA(dllPath.c_str());
         if (fileAttrib == INVALID_FILE_ATTRIBUTES) {
             std::cerr << "[-] DLL file not found: " << dllPath << std::endl;
             return false;
         }
 
-        // Получаем абсолютный путь
+        // Get the absolute path.
         char absolutePath[MAX_PATH];
         if (!GetFullPathNameA(dllPath.c_str(), MAX_PATH, absolutePath, NULL)) {
             std::cerr << "[-] Failed to get absolute path!" << std::endl;

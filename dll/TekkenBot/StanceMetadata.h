@@ -33,6 +33,223 @@ struct WallReaction {
     int target = -1, end = 0;
 };
 
+// A hit-tested stance entry, or an immediate automatic continuation at
+// the contact boundary. Observe the actual destination before using it.
+struct AttackRoutes {
+    AutoHandoff hit, dash, paired_hit, automatic, gain;
+    bool terminal_recovery = false;
+    bool ends_in_ground_recovery = false;
+    AutoHandoff forward_recovery, direction_fork;
+};
+
+template<class Read>
+AttackRoutes ReadAttackRoutes(uintptr_t move, int startup, int recovery, Read read) {
+    using namespace cancel_format;
+    uintptr_t list = 0;
+    if (!move || startup <= 0 || !read(move + MoveListOffset, &list, sizeof(list)) || !list) return {};
+    AttackRoutes routes;
+    uint32_t latch_condition = 0;
+    int direction_frame = -1;
+    for (int i = 0; i < ListScanLimit; ++i) {
+        Cancel c{};
+        if (!read(list + i * sizeof(c), &c, sizeof(c))) return {};
+        if (c.command == EndCommand) {
+            routes.ends_in_ground_recovery = c.flags == flags::AliasExit && c.target == GroundEntryAlias &&
+                c.transition == recovery;
+            routes.terminal_recovery = c.flags == flags::Direct && c.transition == recovery &&
+                routes.automatic.frame == recovery - 1 && c.target == routes.automatic.target;
+            return routes;
+        }
+        // A forward latch on the last startup tick gates the subsequent
+        // fixed dash route. Read the predicate and destination from the list.
+        if (c.command == 0x40 && c.flags == flags::ButtonLatch && c.target == IdleAlias &&
+            c.start <= startup - 1 && c.end == startup - 1 && c.transition == c.end && c.requirements)
+            read(c.requirements, &latch_condition, sizeof(latch_condition));
+        // A freely cancellable strike may advertise recovery before startup.
+        // Its fixed no-input continuation still owns uncancelled recovery.
+        bool free_cancel = recovery > 0 && recovery < startup && !c.command &&
+            c.flags == flags::Automatic && c.start == c.end && c.end == c.transition;
+        if (c.target >= FirstAlias || c.transition < startup || (c.transition >= recovery && !free_cancel) ||
+            c.transition - startup > stance_metadata::DelayedHitLimit ||
+            (c.end > c.transition && !(c.start == 1 && c.end == OpenEnd && !c.command)) ||
+            (c.command ? (c.command > 0x3ff || c.flags != flags::Direct) : c.flags != flags::Automatic)) continue;
+        uint32_t reqs[NextParameter + 1]{};
+        if (!c.requirements || !read(c.requirements, reqs, sizeof(reqs))) continue;
+        if (c.transition == c.end + 1 &&
+            ((c.command == 0x40 && c.flags == flags::Direct && c.start == startup) ||
+             (!c.command && latch_condition && reqs[0] == latch_condition)))
+            routes.forward_recovery = {c.transition, c.target};
+        if (c.command && c.start == c.end && c.end == c.transition && !reqs[0] &&
+            c.flags == flags::Direct) direction_frame = c.transition;
+        if (!c.command && c.start == direction_frame && c.end == c.start &&
+            c.transition == c.end && !reqs[0]) routes.direction_fork = {c.transition, c.target};
+        if (c.end > c.transition) {
+            // Cinematic contact branch: the active strike freezes, then
+            // both fighters enter new animations with fresh clocks.
+            if (reqs[0] == req::CinematicRoute && c.transition == startup + 1) {
+                if (routes.paired_hit.target < 0) routes.paired_hit = {c.transition,c.target};
+                else if (routes.paired_hit.target != c.target) routes.paired_hit.buffered_target = c.target;
+            }
+            if (reqs[0] == req::HitRoute && !reqs[1] && routes.hit.target < 0)
+                routes.hit = {c.transition, c.target};
+            continue;
+        }
+        if (!c.command && reqs[0] == req::GainRoute && ((c.start == 1 && c.transition == c.end) ||
+            (c.start == startup && c.end == startup + 1 && c.transition > c.end)))
+            routes.gain = {c.transition, c.target};
+        if (!c.command && c.start == startup && c.transition == c.end + 1 && reqs[0] == 2)
+            routes.paired_hit = {c.transition, c.target};
+        if (!c.command && c.start == c.transition && c.end == c.transition &&
+            reqs[0] == 0 && reqs[1] == 0 && reqs[NextId] == req::End)
+            routes.automatic = {c.transition, c.target};
+        if (latch_condition && !c.command && reqs[0] == latch_condition &&
+            c.start == c.transition && c.end == c.transition)
+            routes.dash = {c.transition, c.target};
+        if (routes.hit.target < 0 && ((reqs[0] == req::HitRoute && !reqs[1]) || (!c.command && !reqs[0] && !reqs[1] &&
+            reqs[NextId] == req::End && c.start == c.transition && c.transition == startup + 1)))
+            routes.hit = {c.transition, c.target};
+    }
+    return {};
+}
+
+// Default destination of the reaction if no optional cancel was selected.
+// Both implicit (zero) and explicit animation-end records occur in movesets.
+struct RecoveryExit {
+    int destination = -1;
+    bool landing_tick = false;
+    int fork_frame = 0;
+    int fork_target = -1;
+    int compulsory_exit_frame = 0;
+    bool knockdown_endpoint = false;
+    int paired_button_frame = 0;
+    int paired_redirect = -1;
+    AutoHandoff forced_release;
+    int buffered_attack_frame = 0;
+};
+
+template<class Read>
+RecoveryExit ReadRecoveryExit(uintptr_t move, int recovery, Read read) {
+    using namespace cancel_format;
+    uintptr_t list = 0;
+    if (!move || !read(move + MoveListOffset, &list, sizeof(list)) || !list) return {};
+    int frame = 0, target = -1, choices = 0;
+    int early_frame = 0, early_target = -1;
+    int button_frame = 0, buttons = 0;
+    int redirect = -1;
+    AutoHandoff release;
+    int buffered = 0, idle = 0;
+    for (int i = 0; i < ListScanLimit; ++i) {
+        Cancel c{};
+        if (!read(list + i * sizeof(c), &c, sizeof(c))) break;
+        if (c.command != EndCommand) {
+            if ((i == 0 && c.flags == flags::Direct && c.command && c.start == 1 &&
+                 c.end == OpenEnd && c.target < FirstAlias && c.transition > 1 && c.transition < recovery) ||
+                (i == 1 && buffered && !c.command && c.flags == flags::AutomaticAlias &&
+                 c.target == IdleAlias && c.transition == c.start && c.start == c.end && c.start > buffered)) {
+                uint32_t predicate[NextParameter + 1]{};
+                if (c.requirements && read(c.requirements, predicate, sizeof(predicate)) &&
+                    !predicate[0] && !predicate[1] && predicate[NextId] == req::End)
+                    (i == 0 ? buffered : idle) = c.transition;
+            }
+            if (i == 0 && !c.command && c.flags == flags::Automatic && c.target < FirstAlias &&
+                c.start == c.end && c.end == c.transition && c.start > 1 && c.start < recovery && c.requirements) {
+                uint32_t predicate[NextParameter + 1]{};
+                if (read(c.requirements, predicate, sizeof(predicate)) && !predicate[0] &&
+                    !predicate[1] && predicate[NextId] == req::End)
+                    release = {c.transition, c.target};
+            }
+            if (i == 0 && !c.command && c.flags == flags::Automatic && c.target < FirstAlias &&
+                c.start == c.transition && c.start > 0 && c.end > c.start && c.end < recovery &&
+                c.requirements) {
+                uint32_t req_id = 0;
+                if (read(c.requirements, &req_id, sizeof(req_id)) && req_id == req::PairedRedirect)
+                    redirect = c.target;
+            }
+            if (!c.command && c.flags == flags::AutomaticAlias &&
+                c.target == FaceDownExitAlias && c.start > 0 && c.start <= c.end &&
+                c.end == c.transition && c.transition < recovery && c.requirements) {
+                uint32_t predicate[NextParameter + 1]{};
+                if (read(c.requirements, predicate, sizeof(predicate)) && !predicate[0] &&
+                    !predicate[1] && predicate[NextId] == req::End) {
+                    early_frame = c.transition;
+                    early_target = c.target;
+                }
+            }
+            if (i < 2 && c.flags == flags::Direct && c.target < FirstAlias && c.start == 1 &&
+                c.end == c.transition && c.transition > 1 && c.transition < recovery &&
+                (!button_frame || button_frame == c.transition) && c.requirements) {
+                uint32_t predicate[NextParameter + 1]{};
+                if (read(c.requirements, predicate, sizeof(predicate)) && !predicate[0] && !predicate[1] &&
+                    predicate[NextId] == req::End) {
+                    if (c.command == NeutralButton(RightPunch)) buttons |= RightPunch;
+                    if (c.command == NeutralButton(RightKick)) buttons |= RightKick;
+                    button_frame = c.transition;
+                }
+            }
+            // A group of commandless choices at the same tick can replace
+            // the nominal landing recovery with a separate animation.
+            if (c.command || !c.requirements || c.start < 1 || c.start >= c.end ||
+                c.end != c.transition || c.transition >= recovery ||
+                (c.flags != flags::Automatic && c.flags != flags::AutomaticAlias)) {
+                frame = choices = 0;
+                target = -1;
+            } else {
+                if (frame != c.transition) { frame = c.transition; choices = 0; target = -1; }
+                if (c.target < FirstAlias) {
+                    if (target == -1) target = c.target;
+                    if (target != c.target) target = -2;
+                }
+                ++choices;
+            }
+            continue;
+        }
+        if ((c.transition == 0 || c.transition == recovery) &&
+            (c.flags == flags::AliasExit || c.flags == flags::Direct)) {
+            // An open terminal window already includes the landing in its
+            // recovery. Only implicit and single-tick landings need the tick.
+            bool landing = has_landing_tick(c.target) && c.start == c.transition && c.end == c.transition;
+            bool ground_exit = c.target == FaceDownExitAlias || c.target == GroundRollAlias ||
+                c.target == GroundRestAlias;
+            return {c.target, landing, landing && choices > 1 && target >= 0 ? frame : 0, target,
+                (i == 1 && c.target == early_target) ||
+                    (early_target == FaceDownExitAlias && c.target == FaceDownLandingAlias && landing) ? early_frame : 0,
+                c.flags == flags::AliasExit && ground_exit && (c.transition == recovery || c.target == GroundRollAlias),
+                i == 2 && c.target == IdleAlias && c.transition == recovery &&
+                    buttons == (RightPunch | RightKick) ? button_frame : 0,
+                i == 1 && c.target == IdleAlias ? redirect : -1,
+                i == 1 && c.target == GroundAlias && !c.transition ? release : AutoHandoff{},
+                i == 2 && idle && c.target == IdleAlias && !c.transition ? buffered : 0};
+        }
+        break;
+    }
+    return {};
+}
+
+// Some knockdowns have only automatic, first-frame environment checks and
+// an explicit grounded exit at recovery. There is no player-selected wakeup
+// within that reaction. Delay the number until the check window has closed.
+template<class Read>
+int ReadKnockdownCheckWindow(uintptr_t move, int recovery, Read read) {
+    using namespace cancel_format;
+    uintptr_t list = 0;
+    if (!move || !read(move + MoveListOffset, &list, sizeof(list)) || !list) return 0;
+    int end = 0;
+    for (int i = 0; i < stance_metadata::ContactScanLimit; ++i) {
+        Cancel c{};
+        if (!read(list + i * sizeof(c), &c, sizeof(c))) return 0;
+        if (c.command == EndCommand)
+            return c.flags == flags::AliasExit && c.target == FaceDownExitAlias &&
+                c.start == recovery && c.transition == recovery ? end : 0;
+        if (c.command || c.flags != flags::Automatic || c.target >= FirstAlias ||
+            c.start != 1 || c.transition != 1 || c.end < 1 || c.end >= recovery ||
+            !c.requirements) return 0;
+        uint32_t req = 0;
+        if (!read(c.requirements, &req, sizeof(req)) || !req) return 0;
+        if (c.end > end) end = c.end;
+    }
+    return 0;
+}
+
 // The hit reaction checks three wall directions during the same window.
 // Read the destination from the moveset; reaction IDs vary by character.
 template<class Read>

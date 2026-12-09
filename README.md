@@ -27,6 +27,10 @@ This software is intended for educational purposes only.
 
 Press ```F1``` in game to open menu. 
 
+## Practice automation
+
+For automated Practice input, training-menu navigation and screen-based frame advantage comparisons, see [the Practice CLI](tools/practice/README.md).
+
 ## Build release ZIP
 
 Requires Windows PowerShell 5.1+, Visual Studio / Build Tools with MSVC v143 and the Windows 10 SDK.
@@ -37,13 +41,13 @@ powershell -ExecutionPolicy Bypass -File .\build-release.ps1
 ```
 
 Builds Release/x64 and creates `artifacts/T8-FrameOfDestruction-yyyy-MM-dd-HHmmss.zip`.
-Downloads the pinned x64 Ultimate ASI Loader automatically. To use a local loader or learned frame data:
+Downloads the pinned x64 Ultimate ASI Loader automatically. To use a local loader:
 
 ```powershell
-.\build-release.ps1 -Dinput8Path C:\path\dinput8.dll -ActionableFramesPath C:\path\actionable_frames.json
+.\build-release.ps1 -Dinput8Path C:\path\dinput8.dll
 ```
 
-The default frame-data file is `config/actionable_frames.json` (empty). Use `-OutputDirectory` to change the output folder.
+Action frames are learned in memory; no frame-data JSON file is required. Use `-OutputDirectory` to change the output folder.
 
 Before the first build, create your local configuration (ignored by Git):
 
@@ -51,7 +55,7 @@ Before the first build, create your local configuration (ignored by Git):
 Copy-Item .\build-release.example.psd1 .\build-release.psd1
 ```
 
-Build settings are stored in `build-release.psd1`: output directory, input INI/JSON/readme paths,
+Build settings are stored in `build-release.psd1`: output directory, input INI/readme paths,
 local loader path (empty means download), loader URL and SHA256. Relative paths in this file
 are resolved from its directory. Command-line parameters override the corresponding settings;
 relative command-line paths are resolved from the current working directory.
@@ -59,8 +63,8 @@ Release/x64 and the archive layout remain fixed.
 
 Set `GameDirectory` in the configuration to your TEKKEN 8 installation root (for example,
 `D:\SteamLibrary\steamapps\common\TEKKEN 8`) or directly to `Polaris\Binaries\Win64`.
-After creating the ZIP, the script installs its contents there, overwriting matching files,
-including `actionable_frames.json`. Close the game before building with installation enabled.
+After creating the ZIP, the script installs its contents there, overwriting matching files.
+Close the game before building with installation enabled.
 An empty `GameDirectory` disables installation. You can also override it with `-GameDirectory`.
 
 To use a separate configuration:

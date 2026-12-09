@@ -8,7 +8,7 @@
 #include <filesystem>
 
 namespace ini {
-    // Вспомогательная функция для удаления пробелов
+    // Trim leading and trailing whitespace.
     std::string Config::trim(const std::string& str) {
         size_t start = str.find_first_not_of(" \t\n\r\f\v");
         if (start == std::string::npos) return "";
@@ -19,7 +19,7 @@ namespace ini {
 
     Config::Config(const std::string& file) : filepath(file) {}
 
-    // Метод для чтения всех значений из INI файла
+    // Read all values from the INI file.
     void Config::Read() {
         data.clear();
         std::ifstream file(filepath);
@@ -35,22 +35,22 @@ namespace ini {
         while (std::getline(file, line)) {
             lineNumber++;
 
-            // Удаляем пробелы в начале и конце строки
+            // Trim whitespace from both ends of the line.
             line = trim(line);
 
-            // Пропускаем пустые строки и комментарии
+            // Skip blank lines and comments.
             if (line.empty() || line[0] == ';' || line[0] == '#') {
                 continue;
             }
 
-            // Проверяем на секцию [section]
+            // Check for a [section] header.
             if (line[0] == '[' && line.back() == ']') {
                 currentSection = line.substr(1, line.length() - 2);
                 currentSection = trim(currentSection);
                 continue;
             }
 
-            // Парсим ключ=значение
+            // Parse a key=value pair.
             size_t equalPos = line.find('=');
             if (equalPos != std::string::npos) {
                 std::string key = line.substr(0, equalPos);
@@ -59,7 +59,7 @@ namespace ini {
                 key = trim(key);
                 value = trim(value);
 
-                // Формируем полный ключ с учетом секции
+                // Include the section name in the full key.
                 std::string fullKey = currentSection.empty() ? key : currentSection + "." + key;
                 data[fullKey] = value;
             }
@@ -68,14 +68,14 @@ namespace ini {
         file.close();
     }
 
-    // Метод для добавления нового ключа с данными
+    // Add a key and its value.
     void Config::SetKey(const std::string& key, const std::string& value, const std::string& section = "") {
         std::string fullKey = section.empty() ? key : section + "." + key;
         data[fullKey] = value;
         console::AddLog("added key: " + fullKey + " = " + value);
     }
 
-    // Метод для сохранения всех значений в алфавитном порядке ключей
+    // Save all values in alphabetical order by key.
     bool Config::Save() {
         std::ofstream file(filepath);
 
@@ -84,10 +84,10 @@ namespace ini {
             return false;
         }
 
-        // Сохраняем все данные в алфавитном порядке (map уже отсортирован)
+        // The map already keeps entries sorted by key.
         std::map<std::string, std::map<std::string, std::string>> sections;
 
-        // Группируем ключи по секциям
+        // Group keys by section.
         for (const auto& [fullKey, value] : data) {
             size_t dotPos = fullKey.find('.');
             if (dotPos != std::string::npos) {
@@ -96,11 +96,11 @@ namespace ini {
                 sections[section][key] = value;
             }
             else {
-                sections[""][fullKey] = value; // Без секции
+                sections[""][fullKey] = value; // No section
             }
         }
 
-        // Записываем в файл
+        // Write the entries to the file.
         for (const auto& [section, keys] : sections) {
             if (!section.empty()) {
                 file << "[" << section << "]" << std::endl;
@@ -111,7 +111,7 @@ namespace ini {
             }
 
             if (!section.empty() && sections.size() > 1) {
-                file << std::endl; // Разделяем секции пустой строкой
+                file << std::endl; // Separate sections with a blank line.
             }
         }
 
@@ -120,7 +120,7 @@ namespace ini {
         return true;
     }
 
-    // Метод для удаления ключа
+    // Remove a key.
     bool Config::RemoveKey(const std::string& key, const std::string& section = "") {
         std::string fullKey = section.empty() ? key : section + "." + key;
         auto it = data.find(fullKey);
@@ -133,7 +133,7 @@ namespace ini {
         return false;
     }
 
-    // Вспомогательный метод для получения значения по ключу
+    // Look up a value by key.
     std::string Config::GetValue(const std::string& key, const std::string& section = "") {
         std::string fullKey = section.empty() ? key : section + "." + key;
         auto it = data.find(fullKey);
@@ -143,13 +143,13 @@ namespace ini {
         return "";
     }
 
-    // Вспомогательный метод для проверки существования ключа
+    // Check whether a key exists.
     bool Config::HasKey(const std::string& key, const std::string& section = "") {
         std::string fullKey = section.empty() ? key : section + "." + key;
         return data.find(fullKey) != data.end();
     }
 
-    // Вспомогательный метод для вывода всех данных (для отладки)
+    // Print all entries for debugging.
     void Config::Print() {
         console::AddLog("=== INI File Contents (sorted by keys) ===");
         for (const auto& [key, value] : data) {
@@ -158,7 +158,7 @@ namespace ini {
         console::AddLog("=============================================");
     }
 
-    // Получить все ключи
+    // Get all keys.
     std::vector<std::string> Config::GetKeys() {
         std::vector<std::string> keys;
         for (const auto& [key, _] : data) {
@@ -167,23 +167,23 @@ namespace ini {
         return keys;
     }
 
-    // Получить все ключи из определенной секции
+    // Get the keys in a specific section.
     std::vector<std::string> Config::GetKeysInSection(const std::string& section) {
         std::vector<std::string> keys;
         std::string prefix = section.empty() ? "" : section + ".";
 
         for (const auto& [fullKey, _] : data) {
             if (section.empty()) {
-                // Если секция не указана, берем ключи без точки
+                // Without a section name, select keys that contain no dot.
                 if (fullKey.find('.') == std::string::npos) {
                     keys.push_back(fullKey);
                 }
             }
             else {
-                // Ищем ключи с указанным префиксом
+                // Look for keys with the section prefix.
                 if (fullKey.find(prefix) == 0 && fullKey.length() > prefix.length()) {
                     std::string key = fullKey.substr(prefix.length());
-                    // Убеждаемся, что это не вложенная секция (нет дополнительных точек)
+                    // Exclude nested sections (keys with additional dots).
                     if (key.find('.') == std::string::npos) {
                         keys.push_back(key);
                     }
@@ -194,13 +194,13 @@ namespace ini {
         return keys;
     }
 
-    // Очистить все данные
+    // Clear all entries.
     void Config::Clear() {
         data.clear();
         console::AddLog("cleared all data");
     }
 
-    // Получить количество записей
+    // Get the number of entries.
     size_t Config::Size() {
         return data.size();
     }

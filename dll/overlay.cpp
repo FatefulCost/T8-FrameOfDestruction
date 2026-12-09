@@ -309,16 +309,35 @@ namespace overlay {
         return StartFlyingText(text, std::nullopt, "", std::nullopt, true);
     }
 
-    void UpdateFlyingText(uint64_t id, const std::string& value) {
-        if (id == 0) return;
-        for (auto& text : flyingTexts) {
-            if (text.id == id) {
-                text.text = value;
-                text.color = getColor(value);
-                text.color.Value.w = text.alpha;
-                return;
+    uint64_t UpdateFlyingText(uint64_t id, const std::string& value,
+        const std::optional<ScreenAnchor>& anchor, const std::optional<WorldPoint>& origin) {
+        if (!id) return 0;
+        const bool numeric = !value.empty() && value != "JGL" && value != "KND";
+        for (auto it = flyingTexts.begin(); it != flyingTexts.end(); ++it) {
+            if (it->id != id) continue;
+            const auto display = ImGui::GetIO().DisplaySize;
+            bool onScreen = it->position.x >= 0 && it->position.x <= display.x &&
+                it->position.y >= 0 && it->position.y <= display.y;
+            // Without a camera sample, keep the last known screen position.
+            if (it->worldLocked && it->worldOrigin && currentCamera) {
+                auto point = *it->worldOrigin;
+                point.y += it->worldRise;
+                auto projected = currentCamera->project(point);
+                onScreen = projected && std::abs(projected->horizontal) <= 1 && std::abs(projected->vertical) <= 1;
             }
+            constexpr float minReadableAlpha = 0.25f;
+            if (numeric && (!onScreen || it->alpha < minReadableAlpha)) {
+                flyingTexts.erase(it);
+                break;
+            }
+            it->text = value;
+            it->color = getColor(value);
+            it->color.Value.w = it->alpha;
+            return id;
         }
+        // Expired or no longer readable. Start at the current fighter midpoint,
+        // not at the original impact; a correction is not a second hit ring.
+        return numeric ? AddPublishedFlyingText(value, anchor, origin) : id;
     }
 
     void DrawTextWithOutline(ImDrawList* drawList, ImFont* font, const FlyingText& text) {

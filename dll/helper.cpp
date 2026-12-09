@@ -32,7 +32,7 @@ namespace helper {
         char path[MAX_PATH];
 
         if (SHGetFolderPathA(NULL, CSIDL_WINDOWS, NULL, 0, path) != S_OK) {
-            return ""; // Ошибка
+            return ""; // Return an empty string on error.
         }
 
         return std::string(path);
@@ -41,7 +41,7 @@ namespace helper {
     std::string GetSettingsFolderPath(const std::string& folder) {
         char appDataPath[MAX_PATH];
 
-        // Получаем путь к AppData/Local
+        // Get the local AppData path.
         if (SUCCEEDED(SHGetFolderPathA(NULL, CSIDL_LOCAL_APPDATA, NULL, 0, appDataPath))) {
             std::string folderPath = std::string(appDataPath) + "\\" + folder;
 

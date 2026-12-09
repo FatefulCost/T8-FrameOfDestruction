@@ -281,14 +281,9 @@ Verified values (block / hit):
   duplicate floating label or changes to the other player's label.
 
 Action frames are learned from changes at +0x5e4, including changes on entry
-to a new animation. Live GameLog loads `actionable_frames.json` beside
-`memory_address.ini` on its first update and saves changed values through a
-temporary file and atomic replacement. The JSON format matches Python:
-`{"6:1889": 26, "17:1719": 26}`. Missing/malformed files are ignored; a save
-failure is logged without discarding the in-memory learning. Resetting practice
-retains learned values. The replay harness disables live persistence and tests
-round-trip, changed values, Python JSON compatibility and malformed/missing
-files using a separate temporary file. Jin's first stance
+to a new animation. GameLog keeps observations in memory across practice resets.
+The replay harness checks that a new GameLog starts empty and that later
+observations can revise a value within the same instance. Jin's first stance
 entry waits one frame when necessary. Heat entries wait for the matching signed
 pair at +0x2354 during the run-in, retaining the original strike metadata.
 No move overrides or expression evaluator are used.
@@ -448,3 +443,11 @@ heights. From `dll/` in an x64 developer cmd prompt:
 cl /nologo /std:c++20 /EHsc /MD /Gy /I. tests\settings.cpp menu.cpp ini.cpp imgui\imgui.cpp imgui\imgui_draw.cpp imgui\imgui_tables.cpp imgui\imgui_widgets.cpp /Fo%LOCALAPPDATA%\Temp\opencode\ /Fe%LOCALAPPDATA%\Temp\opencode\t8_settings.exe /link /OPT:REF
 %LOCALAPPDATA%\Temp\opencode\t8_settings.exe
 ```
+### Calculation events vs. flying text
+
+The headless replay prints FA calculation events by default so they can be
+compared to the Python reference. Pass `--flights` after the capture path
+to print values sent to the overlay (initial text and in-place updates),
+optionally with `swap`. An update does not start another flight; empty
+impact rings produce no numeric output. The live monitor logs only the
+settled value for each contact.

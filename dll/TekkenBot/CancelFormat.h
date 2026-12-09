@@ -25,7 +25,15 @@ namespace cancel_format {
     inline constexpr uint64_t GroupCommand = 0x8012;
     inline constexpr uint16_t FirstAlias = 0x8000;
     inline constexpr uint16_t IdleAlias = 0x8001;
+    inline constexpr uint16_t FaceUpLandingAlias = 0x8004;
+    inline constexpr uint16_t GroundEntryAlias = 0x8006;
+    inline constexpr uint16_t FaceDownLandingAlias = 0x8008;
+    constexpr bool has_landing_tick(int destination) {
+        return destination == FaceUpLandingAlias || destination == FaceDownLandingAlias;
+    }
     inline constexpr uint16_t GroundAlias = 0x8009;
+    inline constexpr uint16_t FaceDownExitAlias = 0x800a;
+    inline constexpr uint16_t GroundRollAlias = 0x800b, GroundRestAlias = 0x800c;
 
     // The high nibble identifies a button command; bits 32..35 select attack buttons.
     inline constexpr int CommandKindShift = 60;
@@ -45,6 +53,7 @@ namespace cancel_format {
         inline constexpr uint16_t Direct = 0x50, AlternateButton = 0x250;
         inline constexpr uint16_t StateMarker = 0x101, AlternateMarker = 0x241;
         inline constexpr uint16_t ButtonLatch = 0x110, AliasExit = 0x150;
+        inline constexpr uint16_t AutomaticAlias = 0x141;
     }
 
     // Requirement IDs name their use in verified layouts, not a full VM opcode specification.
@@ -52,6 +61,7 @@ namespace cancel_format {
         inline constexpr uint32_t End = 0x44c;
         inline constexpr uint32_t WallDirection = 184, BufferedButton = 358;
         inline constexpr uint32_t ContactA = 43, HitRoute = 44, ContactB = 45, ContactC = 47;
+        inline constexpr uint32_t GainRoute = 51, PairedRedirect = 66, CinematicRoute = 0x82ad;
         inline constexpr uint32_t ForkCondition = 0x83d0;
         inline constexpr uint32_t PoseTimer = 0x8238, StanceBuffer = 0x1dc;
         inline constexpr uint32_t LatchedInput = 0x8152, DirectionLatch = 0x81fc;

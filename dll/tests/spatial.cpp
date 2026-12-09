@@ -17,7 +17,8 @@ namespace overlay {
     static uint64_t count = 0;
     uint64_t AddFlyingText(const std::string&, const std::optional<ScreenAnchor>&, const std::string&,
         const std::optional<WorldPoint>&) { return ++count; }
-    void UpdateFlyingText(uint64_t, const std::string&) {}
+    uint64_t UpdateFlyingText(uint64_t id, const std::string&, const std::optional<ScreenAnchor>&,
+        const std::optional<WorldPoint>&) { return id; }
     uint64_t AddPublishedFlyingText(const std::string&, const std::optional<ScreenAnchor>&,
         const std::optional<WorldPoint>&) { return ++count; }
 }

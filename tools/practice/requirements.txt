@@ -1,0 +1,5 @@
+Pillow>=10
+psutil>=5.9
+pydirectinput==1.0.4
+pywin32>=306
+pytesseract>=0.3.10

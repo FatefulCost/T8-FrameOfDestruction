@@ -44,13 +44,13 @@ namespace d3d12hook {
             console::p2.reset();
         }
         previouslyHidden = hidden;
-        overlay::SetCamera(std::nullopt);
+        // FA revisions need the same camera as the draw that follows them.
+        overlay::SetCamera(gameReader && !hidden ? gameReader->read_camera() : std::nullopt);
         if (gameReader) {
             try {
                 if (!hidden) gameLog.update(gameReader);
                 const auto localP1 = gameReader->read_local_is_p1();
                 VoiceChat::localPlayerSlot = localP1 ? (*localP1 ? 0 : 1) : -1;
-                if (!hidden) overlay::SetCamera(gameReader->read_camera());
             } catch (const std::runtime_error& e) {
                 console::AddLogError(std::format("gameReader update: {}", e.what()));
                 VoiceChat::localPlayerSlot = -1;

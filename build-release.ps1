@@ -2,7 +2,6 @@
 [CmdletBinding()]
 param(
     [string]$Dinput8Path,
-    [string]$ActionableFramesPath,
     [string]$OutputDirectory,
     [string]$GameDirectory,
     [string]$ConfigPath
@@ -14,7 +13,7 @@ if (!$ConfigPath) { $ConfigPath = Join-Path $PSScriptRoot 'build-release.psd1' }
 $ConfigPath = (Resolve-Path -LiteralPath $ConfigPath).Path
 $settings = Import-PowerShellDataFile -LiteralPath $ConfigPath
 $configRoot = Split-Path -Parent $ConfigPath
-$requiredKeys = @('OutputDirectory', 'MemoryAddressPath', 'ActionableFramesPath', 'ReadmePath', 'Dinput8Path', 'LoaderUrl', 'LoaderSha256')
+$requiredKeys = @('OutputDirectory', 'MemoryAddressPath', 'ReadmePath', 'Dinput8Path', 'LoaderUrl', 'LoaderSha256')
 foreach ($key in $requiredKeys) {
     if (!$settings.ContainsKey($key) -or $settings[$key] -isnot [string] -or
         ($key -ne 'Dinput8Path' -and [string]::IsNullOrWhiteSpace($settings[$key]))) {
@@ -22,7 +21,8 @@ foreach ($key in $requiredKeys) {
     }
 }
 foreach ($key in $settings.Keys) {
-    if ($key -notin ($requiredKeys + 'GameDirectory')) { throw "Unknown build setting: $key" }
+    # Accept legacy local configuration files, ignoring the retired JSON path.
+    if ($key -notin ($requiredKeys + 'GameDirectory' + 'ActionableFramesPath')) { throw "Unknown build setting: $key" }
 }
 if ($settings.ContainsKey('GameDirectory') -and $settings.GameDirectory -isnot [string]) {
     throw 'Invalid build setting: GameDirectory'
@@ -36,7 +36,6 @@ function Resolve-ConfigPath([string]$Path) {
     return Join-Path $configRoot $Path
 }
 if (!$PSBoundParameters.ContainsKey('Dinput8Path')) { $Dinput8Path = Resolve-ConfigPath $settings.Dinput8Path }
-if (!$PSBoundParameters.ContainsKey('ActionableFramesPath')) { $ActionableFramesPath = Resolve-ConfigPath $settings.ActionableFramesPath }
 if (!$PSBoundParameters.ContainsKey('OutputDirectory')) { $OutputDirectory = Resolve-ConfigPath $settings.OutputDirectory }
 $memoryAddressPath = Resolve-ConfigPath $settings.MemoryAddressPath
 $readmePath = Resolve-ConfigPath $settings.ReadmePath
@@ -73,7 +72,6 @@ New-Item -ItemType Directory -Path $build, $config -Force | Out-Null
 
 try {
     Copy-Item -LiteralPath $memoryAddressPath -Destination "$config\memory_address.ini"
-    Copy-Item -LiteralPath $ActionableFramesPath -Destination "$config\actionable_frames.json"
     # Read explicitly as UTF-8 so Russian text also works in Windows PowerShell 5.1.
     $readme = Get-Content -LiteralPath $readmePath -Raw -Encoding UTF8
     $standardReadme = $readme.Replace('{{ProductName}}', 'T8-FrameOfDestruction')

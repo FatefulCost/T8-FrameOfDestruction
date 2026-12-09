@@ -1,4 +1,5 @@
 #pragma once
+#include <bit>
 
 #include <Windows.h>
 #include <tlhelp32.h>
@@ -35,7 +36,6 @@ private:
         console::AddLogError("Game memory read failed. The mod may be incompatible with the updated game. "
             "Update T8FrameOfDestruction and memory_address.ini. Game data reading is disabled until restart. " + reason);
     }
-    std::string action_frame_path;
     struct ThrowCache {
         uintptr_t pointer = 0;
         MoveInfoEnums::CharacterCodes character{};
@@ -43,9 +43,12 @@ private:
         int neutral_attack_frame = 0;
         ForcedContinuation forced;
         AutoHandoff handoff;
+        AttackRoutes attack_routes;
         AutoHandoff contact_handoff;
         WallReaction wall_reaction;
         bool ground_endpoint = false;
+        RecoveryExit recovery_exit;
+        int knockdown_check_end = 0;
         int attack_exit_frame = 0;
     };
     ThrowCache throw_cache[2];
@@ -62,7 +65,6 @@ public:
         pid = DWORD(0);
         process_handle = process;
         in_match = false;
-        action_frame_path = path_to_config.substr(0, path_to_config.find_last_of("\\/")) + "\\actionable_frames.json";
         if (!config_parser.load(path_to_config)) {
             throw std::runtime_error(std::format("Failed to load memory_address.ini path: {}", path_to_config));
         }
@@ -70,8 +72,6 @@ public:
         module_address = base;
     }
     bool failed() const { return reading_disabled; }
-
-    const std::string& get_action_frame_path() const { return action_frame_path; }
 
     // Same side mapping used to normalize the frame-data player snapshots.
     // Do not assume P1 when the game has not populated this field yet.
@@ -186,6 +186,15 @@ public:
 
         auto p1_snapshot = std::make_shared<PlayerSnapshot>(p1_dict);
         auto p2_snapshot = std::make_shared<PlayerSnapshot>(p2_dict);
+        const auto& fa_config = c["FrameAdvantage"];
+        auto slot = fa_config.find("published_slot");
+        if (slot != fa_config.end() && !slot->second.empty() && p2_offset > 0 &&
+            slot->second.front() < static_cast<size_t>(p2_offset) &&
+            p2_offset - slot->second.front() >= 16) {
+            auto offset = slot->second.front();
+            p1_snapshot->native_fa = decode_fa_slot(player_data_frame, offset);
+            p2_snapshot->native_fa = decode_fa_slot(player_data_frame, p2_offset + offset);
+        }
         if (frame_count < throw_frame) {
             throw_cache[0] = {};
             throw_cache[1] = {};
@@ -261,10 +270,15 @@ public:
             cache.rules = ReadThrowRules(pointer, read);
             cache.neutral_attack_frame = player.startup == 0 ? ReadNeutralAttackFrame(pointer, read) : 0;
             cache.forced = player.startup > 0 ? ReadForcedTargets(pointer, player.recovery, read) : ForcedContinuation{};
-            cache.handoff = player.startup > 0 ? ReadAutoHandoff(pointer, player.recovery, read) : AutoHandoff{};
+            cache.handoff = player.startup > 0 || player.simple_state == MoveInfoEnums::SimpleMoveStates::GROUND_FACEUP ?
+                ReadAutoHandoff(pointer, player.recovery, read) : AutoHandoff{};
             cache.contact_handoff = ReadContactHandoff(pointer, player.startup, player.recovery, read);
+            cache.attack_routes = ReadAttackRoutes(pointer, player.startup, player.recovery, read);
             cache.wall_reaction = player.startup == 0 ? ReadWallReaction(pointer, read) : WallReaction{};
             cache.ground_endpoint = player.startup == 0 && ReadGroundEndpoint(pointer, read);
+            cache.recovery_exit = player.startup == 0 ? ReadRecoveryExit(pointer, player.recovery, read) : RecoveryExit{};
+            cache.knockdown_check_end = cache.recovery_exit.destination == cancel_format::FaceDownExitAlias ?
+                ReadKnockdownCheckWindow(pointer, player.recovery, read) : 0;
             if (cache.contact_handoff.forced_route)
                 cache.forced = {cache.contact_handoff.frame, {cache.contact_handoff.target}};
             cache.attack_exit_frame = player.startup > 0 ? ReadAttackExitFrame(pointer, player.recovery, read) : 0;
@@ -273,9 +287,12 @@ public:
         player.neutral_attack_frame = cache.neutral_attack_frame;
         player.forced = cache.forced;
         player.handoff = cache.handoff;
+        player.attack_routes = cache.attack_routes;
         player.contact_handoff = cache.contact_handoff;
         player.wall_reaction = cache.wall_reaction;
         player.ground_endpoint = cache.ground_endpoint;
+        player.recovery_exit = cache.recovery_exit;
+        player.knockdown_check_end = cache.knockdown_check_end;
         player.attack_exit_frame = cache.attack_exit_frame;
     }
 
@@ -412,6 +429,25 @@ public:
             address = get_int_from_address(address + trail[i], 8);
         }
         return address;
+    }
+
+    static std::optional<int> decode_fa_slot(const std::vector<uint8_t>& frame, size_t offset) {
+        if (offset > frame.size() || frame.size() - offset < 16) return {};
+        uint32_t key;
+        uint64_t payload;
+        memcpy(&key, frame.data() + offset, sizeof(key));
+        memcpy(&payload, frame.data() + offset + 8, sizeof(payload));
+        // Same nibble checksum and signed 28-bit value as the game's integer getter.
+        uint32_t low = key & 0x0fffffff, check = 0;
+        for (int shift = 0; shift < 28; shift += 4)
+            check ^= static_cast<uint32_t>(std::rotl(payload, shift + 4)) ^ (low >> shift);
+        check &= 15;
+        if ((key >> 28) != (check ? check : 1)) return {};
+        auto rotated = static_cast<uint32_t>(std::rotl(payload, (key ^ 29) & 31));
+        int value = ((rotated & ~31u) ^ key ^ 29) & 0x0fffffff;
+        if (value & 0x08000000) value -= 0x10000000;
+        if (value < -1998 || value > 1998) return {};
+        return value;
     }
 
     static int get_4_bytes_from_data_block(const std::vector<uint8_t>& frame, int offset) {

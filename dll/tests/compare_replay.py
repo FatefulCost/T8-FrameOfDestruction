@@ -18,7 +18,8 @@ parser.add_argument('--out', type=Path, required=True)
 args = parser.parse_args()
 args.out.mkdir(parents=True, exist_ok=True)
 config = configparser.ConfigParser()
-config.read(Path(__file__).resolve().parents[2] / 'config/memory_address.ini')
+# Decode archived blocks with the same capture profile as replay_fields.py.
+config.read(args.python_root / 'assets/config/memory_address.ini')
 offsets = {name: int(value.split()[0], 16)
            for name, value in config['PlayerDataAddress'].items()}
 for tag in ('jin_defs1', 'lars_df3d_01', 'jin_heat_engager_01', 'lars_f21_stance_01',

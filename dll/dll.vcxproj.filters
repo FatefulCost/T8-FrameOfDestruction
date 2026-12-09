@@ -122,9 +122,6 @@
     <ClInclude Include="TekkenBot\GameLog.h">
       <Filter>Sources Files\TekkenBot</Filter>
     </ClInclude>
-    <ClInclude Include="TekkenBot\ActionFrameStore.h">
-      <Filter>Sources Files\TekkenBot</Filter>
-    </ClInclude>
     <ClInclude Include="TekkenBot\GameReader.h">
       <Filter>Sources Files\TekkenBot</Filter>
     </ClInclude>

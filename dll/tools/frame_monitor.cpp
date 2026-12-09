@@ -15,7 +15,8 @@ namespace overlay {
         static uint64_t id = 0;
         return ++id;
     }
-    void UpdateFlyingText(uint64_t, const std::string&) {}
+    uint64_t UpdateFlyingText(uint64_t id, const std::string&, const std::optional<ScreenAnchor>&,
+        const std::optional<WorldPoint>&) { return id; }
     uint64_t AddPublishedFlyingText(const std::string& text, const std::optional<ScreenAnchor>&,
         const std::optional<WorldPoint>&) { return AddFlyingText(text); }
 }
@@ -39,7 +40,6 @@ int main(int argc, char** argv) {
     try {
         auto reader = std::make_shared<GameReader>(argc == 2 ? argv[1] : "config/memory_address.ini", process, base);
         GameLog log;
-        log.set_action_frame_file(""); // Keep experimental learning in memory.
         std::cout << "Attached to PID " << pid << ". Waiting for match frames. Ctrl+C to exit.\n";
         bool announced = false;
         do {

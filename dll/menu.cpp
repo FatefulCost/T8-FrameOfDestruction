@@ -8,7 +8,7 @@
 #include <fstream>
 #include <string>
 #include <windows.h>
-#include <shlobj.h> // для SHGetFolderPath
+#include <shlobj.h> // SHGetFolderPath
 #include <sstream>
 #include "helper.h"
 #include <format>
@@ -155,11 +155,11 @@ namespace menu {
         }
     }
 
-    // Данные для разных разделов
+    // Settings for each section
     FrameAdvantageHints frameAdvantageHints;
 
 
-    // Дефолтные значения для FrameAdvantageHints
+    // Default values for FrameAdvantageHints
     const FrameAdvantageHints defaultFrameAdvantageHints{};
 
     float DefaultFontSize() {
@@ -180,7 +180,7 @@ namespace menu {
         kv::userSettings->SetKey(key, value, section);
     }
 
-    // Сохранение всех настроек в INI файл
+    // Save all settings to the INI file.
     static bool SaveSettings(bool notify) {
         if (kv::userSettings->HasKey("microphone_test", "VoiceChat"))
             kv::userSettings->RemoveKey("microphone_test", "VoiceChat");
@@ -194,7 +194,7 @@ namespace menu {
             std::lock_guard lock(VoiceChat::voiceMutex);
             setKey("VoiceChat", "microphone_name", VoiceChat::preferredMicrophone);
         }
-        // Секция [FrameAdvantageHints]
+        // [FrameAdvantageHints] section
         setKey("FrameAdvantageHints", "enabled", frameAdvantageHints.enabled ? "true" : "false");
         setKey("FrameAdvantageHints", "throwTimeline", frameAdvantageHints.throwTimeline ? "true" : "false");
         setKey("FrameAdvantageHints", "throwCardStyle", std::to_string(frameAdvantageHints.throwCardStyle));
@@ -212,7 +212,7 @@ namespace menu {
         setKey("FrameAdvantageHints", "fadeSpeed", std::to_string(frameAdvantageHints.fadeSpeed));
         setKey("FrameAdvantageHints", "debugInfo", frameAdvantageHints.debugInfo ? "true" : "false");
 
-        // Сохраняем цвета
+        // Save colors.
         setKey("FrameAdvantageHints", "color0_r", std::to_string(frameAdvantageHints.color0[0]));
         setKey("FrameAdvantageHints", "color0_g", std::to_string(frameAdvantageHints.color0[1]));
         setKey("FrameAdvantageHints", "color0_b", std::to_string(frameAdvantageHints.color0[2]));
@@ -268,7 +268,7 @@ namespace menu {
         Notify("MICROPHONE", muted ? "Microphone muted" : "Microphone enabled", 3, {}, false, muted ? 1 : 0);
     }
 
-    // Загрузка настроек
+    // Load settings.
     void LoadSettings() {
         VoiceChat::voiceEnabled = getValue("VoiceChat", "enabled", "true") == "true";
         VoiceChat::microphoneMuted = getValue("VoiceChat", "microphone_muted", "false") == "true";
@@ -313,7 +313,7 @@ namespace menu {
         frameAdvantageHints.flySpeed = std::stof(getValue("FrameAdvantageHints", "flySpeed", std::to_string(defaultFrameAdvantageHints.flySpeed)));
         frameAdvantageHints.fadeSpeed = std::stof(getValue("FrameAdvantageHints", "fadeSpeed", std::to_string(defaultFrameAdvantageHints.fadeSpeed)));
 
-        // Загружаем цвета
+        // Load colors.
         frameAdvantageHints.color0[0] = std::stof(getValue("FrameAdvantageHints", "color0_r", std::to_string(defaultFrameAdvantageHints.color0[0])));
         frameAdvantageHints.color0[1] = std::stof(getValue("FrameAdvantageHints", "color0_g", std::to_string(defaultFrameAdvantageHints.color0[1])));
         frameAdvantageHints.color0[2] = std::stof(getValue("FrameAdvantageHints", "color0_b", std::to_string(defaultFrameAdvantageHints.color0[2])));
@@ -364,17 +364,17 @@ namespace menu {
         DebugLog("[menu] Settings loaded\n");
     }
 
-    // Функция сброса настроек к дефолтным значениям
+    // Restore the default settings.
     void ResetToDefaults() {
         frameAdvantageHints = defaultFrameAdvantageHints;
         frameAdvantageHints.fontSize = DefaultFontSize();
 
-        SaveAllSettings(); // Автоматически сохраняем после сброса
+        SaveAllSettings(); // Save the defaults after resetting.
 
         DebugLog("[menu] Settings reset to default values\n");
     }
 
-    // Обертки для автоматического сохранения при изменениях
+    // These wrappers save settings when they change.
     void SetFrameAdvantageEnabled(bool value) {
         if (frameAdvantageHints.enabled != value) {
             frameAdvantageHints.enabled = value;
@@ -839,12 +839,12 @@ namespace menu {
         ImGui::TextDisabled(globals::voiceOnly ? "VOICE CHAT  /  TEKKEN 8" : "TRAINING OVERLAY  /  TEKKEN 8");
         ImGui::Separator();
 
-        // Левая панель навигации (фиксированная ширина)
+        // Left navigation panel (fixed width)
         ImGui::BeginChild("Navigation", ImVec2(200 * scale, 0), true);
 
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10);
 
-        // Кнопки навигации
+        // Navigation buttons
         ImVec4 activeColor = ImVec4(0.85f, 0.06f, 0.28f, 1.0f);
 
         const auto sectionButton = [&](const char* label, int section) {
@@ -863,7 +863,7 @@ namespace menu {
         }
         sectionButton("VOICE CHAT", 2);
 
-        // Информация о пути к файлу настроек
+        // Settings file path
         ImGui::Spacing();
         ImGui::TextDisabled("F1   Menu");
         ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY() + 20 * scale, ImGui::GetWindowHeight() - 100 * scale));
@@ -874,15 +874,15 @@ namespace menu {
         ImGui::SetCursorPosX(ImGui::GetStyle().WindowPadding.x);
         ImGui::TextDisabled("%s", globals::appVersion.c_str());
 
-        ImGui::EndChild(); // Конец левой панели
+        ImGui::EndChild(); // End of the left panel
 
-        // Разделитель между панелями
+        // Divider between panels
         ImGui::SameLine();
 
-        // Правая область содержимого
+        // Right content panel
         ImGui::BeginChild("Content", ImVec2(0, 0), true);
 
-        // Заголовок текущего раздела
+        // Title of the current section
         const char* sectionTitles[] = { "CONSOLE", "SETTINGS", "VOICE CHAT" };
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10);
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10);
@@ -891,7 +891,7 @@ namespace menu {
 
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 10);
 
-        // Отображение содержимого в зависимости от выбранного раздела
+        // Show the content of the selected section.
         switch (currentSection) {
         case 2: {
             VoiceChat::PeerView peer;
@@ -1087,7 +1087,7 @@ namespace menu {
             if (ImGui::CollapsingHeader("COLORS / Frame advantage")) {
             ImGui::BeginDisabled(!frameAdvantageHints.enabled);
 
-            // Цвета для подсказок
+            // Hint colors
             ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 10);
             ImGui::Text("Colors:");
 
@@ -1189,8 +1189,8 @@ namespace menu {
         }
         }
 
-        ImGui::EndChild(); // Конец правой области
+        ImGui::EndChild(); // End of the right panel
 
-        ImGui::End(); // Конец главного окна
+        ImGui::End(); // End of the main window
     }
 }
