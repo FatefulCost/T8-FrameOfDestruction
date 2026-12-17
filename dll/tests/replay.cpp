@@ -99,6 +99,7 @@ int main(int argc, char** argv) {
                 fields[name] = GameReader::get_4_bytes_from_data_block(bytes, 0);
             }
             player = std::make_shared<PlayerSnapshot>(fields);
+            if (fields.contains("native_fa")) player->native_fa = fields.at("native_fa");
             if (fields.contains("neutral_attack_frame"))
                 player->neutral_attack_frame = fields.at("neutral_attack_frame");
         }

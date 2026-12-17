@@ -285,12 +285,20 @@ public:
         const auto prev_defender = get(!native_side, 1);
         // A new block reaction can publish one tick before the pending
         // strike is displayed. Leave that publication for the new contact.
+        // Guard can start in a transitional animation before BLOCK. Retire
+        // the previous contact at the outcome edge: otherwise the new slot
+        // can revise the old label one tick before the new label is created.
+        const auto blocked = [](const auto& p) {
+            return p->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_STANDING ||
+                   p->hit_outcome == MoveInfoEnums::HitOutcome::BLOCKED_CROUCHING;
+        };
         const bool next_block = frame.frame_count > origin.frame_count &&
             a->startup > 0 && a->raw_move_timer >= a->startup &&
-            d->complex_state == MoveInfoEnums::ComplexMoveStates::BLOCK &&
+            ((!blocked(prev_defender) && blocked(d)) ||
+            (d->complex_state == MoveInfoEnums::ComplexMoveStates::BLOCK &&
             d->raw_move_timer == 1 && (prev_defender->raw_move_timer > 1 ||
                 prev_defender->move_id != d->move_id) &&
-            !is_block_transition(prev_defender);
+            !is_block_transition(prev_defender)));
         if (frame.frame_count - origin.frame_count > PublicationFrames ||
             next_block ||
             origin.p1->char_id != frame.p1->char_id || origin.p2->char_id != frame.p2->char_id ||
