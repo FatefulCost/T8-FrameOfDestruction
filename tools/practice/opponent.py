@@ -100,7 +100,7 @@ class Opponent:
         _,root = self.f.target()
         frame = self.f.clock(root)
         p = self.f.p
-        side = p.unpack(p.pointer((0x9bdc7d8,))+4)
+        side = p.unpack(p.pointer((0x9bf0068,))+4)
         opponent = next(root+i*0x1c440+side*0xe220 for i in range(32)
                         if p.unpack(root+i*0x1c440+0x1824,"<I")==frame)
         facing = p.unpack(opponent+0x3ab4)

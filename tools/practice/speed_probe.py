@@ -11,7 +11,7 @@ import win32process
 
 from agent import Game
 from close_reset import recall
-from memory import Practice, DISPLAY
+from memory import Practice
 from mod_console import Console
 from fa_sweep import actor_root, character_args, run_data, sequence, KEYS
 
@@ -49,7 +49,7 @@ def main():
                     time.sleep(.85)  # discard pre-recall frames from all 32 rollback slots
                     p.set("block" if mode=="block" else "stand","off")
                     base=actor_root(p,char_id)
-                    display=p.pointer(DISPLAY)+0x44
+                    display=p.local_panel()+0x0c
                     baseline=log.tail()[-1]
                     def frame():
                         return max(p.unpack(base+i*0x1c440+0x1824) for i in range(32))

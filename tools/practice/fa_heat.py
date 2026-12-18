@@ -10,7 +10,7 @@ import win32process
 
 from agent import Game
 from fa_sweep import KEYS, actor_root, character_args, run_data, sequence
-from memory import DISPLAY, Practice, SETTINGS, HEAT
+from memory import Practice, SETTINGS, HEAT
 from close_reset import prepare, recall
 from mod_console import Console
 
@@ -53,7 +53,7 @@ def main():
                     image.save(args.folder / f"{tag}-{label}.jpg", quality=90)
                 shot("before")
                 tail = log.tail()[-1]
-                hud = p.pointer(DISPLAY)+0x44
+                hud = p.local_panel()+0x0c
                 trace = []
                 stop = threading.Event()
                 errors = []

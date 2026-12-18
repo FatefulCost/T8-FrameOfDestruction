@@ -3,6 +3,7 @@
 #include <iostream>
 
 using namespace VoiceChat;
+// Synthetic addresses and identities; no captured participant data.
 struct Fixture {
     static constexpr uintptr_t Base = 0x100000, Root = Base + 0x2000, Owner = Base + 0x3000,
         Holder = Base + 0x5000, Session = Base + 0x6000, Id = Base + 0x7000,
@@ -30,7 +31,8 @@ struct Fixture {
         Put<uint16_t>(Base, 0x5A4D); Put<uint32_t>(Base + 0x3C, 0x80);
         Put<uint32_t>(Base + 0x80, 0x4550); Put<uint16_t>(Base + 0x84, 0x8664);
         Put(Base + 0x88, layout.peTimestamp); Put(Base + 0xD0, layout.imageSize);
-        Put(Base + layout.rootRva, Root); Put(Root + 0x640, Owner);
+        Put(Base + layout.rootRva, Root); Put(Root + 0x648, Owner);
+        Put<uintptr_t>(Root + 0x640, 0xDEADBEEF);
         Put<uintptr_t>(Owner, Base + layout.ownerVtable); Put(Owner + 0x730, Holder);
         Put(Holder, Session); Put<uintptr_t>(Session, Base + layout.sessionVtable);
         Put(Session + 8, Id); Put<uintptr_t>(Id, Base + layout.idVtable);
@@ -67,6 +69,14 @@ int main() {
         Fixture f; f.String(Fixture::Record2 + 0x90, "console-account");
         const auto s = f.Reader().Read();
         assert(s.status == LoungeReadStatus::Ok && !s.participants[1].steamIdCandidate);
+    }
+    {
+        Fixture f; auto reader = f.Reader(); const auto s = reader.Read();
+        f.Put(Fixture::Root + 0x640, Fixture::Owner);
+        f.Put<uintptr_t>(Fixture::Root + 0x648, 0);
+        assert(!reader.StillCurrent(s));
+        const auto missing = reader.Read();
+        assert(missing.status == LoungeReadStatus::InvalidData && missing.participants.empty());
     }
     {
         Fixture f; f.String(Fixture::Id + 8, "OTHER");

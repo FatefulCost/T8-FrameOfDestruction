@@ -68,7 +68,7 @@ public:
                 read && read(context, at, &value, sizeof(value));
         };
         return snapshot.customRoom && snapshot.status == LoungeReadStatus::Ok &&
-            ptr(base + layout.rootRva, root) && ptr(root + 0x640, owner) &&
+            ptr(base + layout.rootRva, root) && ptr(root + 0x648, owner) &&
             ptr(owner + 0x730, holder) && ptr(holder, session) && session == snapshot.world;
     }
     LoungeSnapshot Read() const {
@@ -87,7 +87,8 @@ public:
                 c.Get<uint32_t>(base + pe + 0x50) != layout.imageSize) throw Status::UnsupportedBuild;
             const auto root = c.Get<uintptr_t>(base + layout.rootRva);
             if (!root) throw Status::NotReady;
-            const auto owner = c.Pointer(root + 0x640);
+            // 3.03.06: the parent's owner pointer moved from +0x640 to +0x648.
+            const auto owner = c.Pointer(root + 0x648);
             c.Vtable(owner, layout.ownerVtable);
             const auto holder = c.Get<uintptr_t>(owner + 0x730);
             if (!holder) { c.Verify(); return {Status::NotInLounge}; }

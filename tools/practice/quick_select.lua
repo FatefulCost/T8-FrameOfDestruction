@@ -9,9 +9,9 @@ function practiceSelectSlot(currentSlot, currentId, targetSlot)
     assert(pid and pid ~= 0 and getOpenedProcessID() == pid, "Attach CE to TEKKEN 8")
     local base = getAddress("Polaris-Win64-Shipping.exe")
     local pe = base + readInteger(base + 0x3c)
-    assert(readInteger(pe + 8) == 0x6af749a0 and readInteger(pe + 0x50) == 0xa79b000,
-        "Expected build 3.03.02")
-    local vtable = base + 0x85d80e0
+    assert(readInteger(pe + 8) == 0x6b180fff and readInteger(pe + 0x50) == 0xa7b0000,
+        "Expected build 3.03.06")
+    local vtable = base + 0x85e93e0
     local pattern = {}
     for i = 0, 7 do pattern[#pattern + 1] = ("%02X"):format((vtable >> (8*i)) & 255) end
     local found = AOBScan(table.concat(pattern, " "), "+W-X-C", 1, "10")

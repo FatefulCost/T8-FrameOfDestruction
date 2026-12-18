@@ -1,4 +1,4 @@
-"""Live 3.03.02 Practice sweep: TekkenDocs inputs vs overlay console and game HUD."""
+"""Live 3.03.06 Practice sweep: TekkenDocs inputs vs overlay console and game HUD."""
 import argparse
 import json
 import re
@@ -11,7 +11,7 @@ import psutil
 import win32process
 
 from agent import Game
-from memory import Practice, DISPLAY
+from memory import Practice
 from mod_console import Console
 from close_reset import prepare, recall
 
@@ -88,8 +88,8 @@ def sequence(command, profile=None):
 
 
 def actor_root(p, char_id):
-    root = p.pointer((0x959a320, 0x10, 0x68, 8, 0x88))
-    if p.unpack(p.pointer((0x9bdc7d8,)) + 4) != 0 or p.unpack(root + 0xe220 + 0x168) != char_id:
+    root = p.pointer((0x95ad320, 0x10, 0x68, 8, 0x88))
+    if p.unpack(p.pointer((0x9bf0068,)) + 4) != 0 or p.unpack(root + 0xe220 + 0x168) != char_id:
         raise RuntimeError(f"Expected right-side local character ID {char_id}")
     return root
 
@@ -104,7 +104,7 @@ def trial(g, p, log, move, mode, steps, evidence, char_id):
           "on" if mode == "counter" else "off")
     if mode == "whiff":
         g.play([("d", 100), ("", 8)], {})
-    hud = p.pointer(DISPLAY) + 0x44
+    hud = p.local_panel() + 0x0c
     initial = p.unpack(hud)
     last = log.tail()[-1]
     trace = []
@@ -167,7 +167,7 @@ def run_data(args):
     url = f"https://tekkendocs.com/t8/{slug}"
     meta = folder / "run.json"
     identity = dict(character=args.character, char_id=ROSTER[args.character][2], source=url,
-                    profile="3.03.02", player_side="right")
+                    profile="3.03.06", player_side="right")
     if meta.exists() and json.loads(meta.read_text(encoding="utf8")) != identity:
         raise ValueError("Run folder belongs to a different character, source or build")
     if (src.exists() or (folder/"results.jsonl").exists()) and not meta.exists():

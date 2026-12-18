@@ -11,9 +11,10 @@ import win32process
 
 
 EXE = "polaris-win64-shipping.exe"
-# 3.03.02. Each offset except the final field offset is dereferenced.
-SETTINGS = (0x959A320, 0x10, 0x60)
-DISPLAY = (0x9BE1D88, 0x30, 0x78)
+# 3.03.06 (Steam 27234463). Each chain offset is dereferenced.
+SETTINGS = (0x95AD320, 0x10, 0x60)
+DISPLAY = (0x9BF5638, 0x30, 0x78)
+SIDE = (0x9BF0068,)
 DUMMY = {"stand": 0, "block": 1, "follow": 2, "crouch": 3, "crouch-block": 4}
 HEAT = {"default": 0, "active": 1, "unlimited": 2, "empty": 3}
 # Offsets relative to SETTINGS, identified by changing one menu row at a time.
@@ -42,8 +43,8 @@ class Practice:
         self.base = win32process.EnumProcessModules(self.handle)[0]
         pe = self.base + self.unpack(self.base + 0x3C, "<I")
         if (self.unpack(pe, "<I"), self.unpack(pe + 8, "<I"), self.unpack(pe + 0x50, "<I")) != (
-                0x4550, 0x6AF749A0, 0xA79B000):
-            raise RuntimeError("Unsupported game build; expected TEKKEN 8 3.03.02")
+                0x4550, 0x6B180FFF, 0xA7B0000):
+            raise RuntimeError("Unsupported game build; expected TEKKEN 8 3.03.06")
 
     def unpack(self, address, fmt="<i"):
         data = win32process.ReadProcessMemory(self.handle, address, struct.calcsize(fmt))
@@ -59,7 +60,7 @@ class Practice:
 
     def state(self):
         cfg = self.pointer(SETTINGS)
-        hud = self.unpack(self.pointer(DISPLAY) + 0x44)
+        hud = self.unpack(self.local_panel() + 0x0c)
         return dict(dummy=self.unpack(cfg + 4), counter=self.unpack(cfg + 0x40),
                     heat=self.unpack(cfg + 0x4c, "<B"),
                     hud_fa=None if hud == 1000 else hud)
@@ -82,8 +83,14 @@ class Practice:
             if self.unpack(addr, "<B") != HEAT[heat]:
                 raise RuntimeError("Heat setting was not applied")
 
+    def local_panel(self):
+        side = self.unpack(self.pointer(SIDE) + 4)
+        if side not in (0, 1):
+            raise RuntimeError("Unknown Practice side")
+        return self.pointer(DISPLAY) + (1 - side) * 0x38
+
     def distance(self):
-        return self.unpack(self.pointer(DISPLAY) + 0x68, "<f")
+        return self.unpack(self.local_panel() + 0x30, "<f")
 
     def fields(self):
         base = self.pointer(SETTINGS)

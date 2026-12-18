@@ -25,7 +25,7 @@ def prepare(game, practice):
         if practice.fields()[actor]!=0:
             practice.write_field(actor,0)
     game.play([("v+j", 3), ("", 80)], {})
-    side = practice.unpack(practice.pointer((0x9bdc7d8,)) + 4)
+    side = practice.unpack(practice.pointer((0x9bf0068,)) + 4)
     if side not in (0, 1):
         raise RuntimeError("Unknown player side")
     forward, back = ("d", "a") if side else ("a", "d")
@@ -51,7 +51,7 @@ def prepare_rear(game, p, who):
             p.write_field(key,value)
         game.play([("v+j",3),("",85)],{})
         if who=="opponent":
-            side = p.unpack(p.pointer((0x9bdc7d8,))+4)
+            side = p.unpack(p.pointer((0x9bf0068,))+4)
             if side not in (0,1):
                 raise RuntimeError("Unknown player side")
             game.play([("d" if side else "a",45),("",8)],{})

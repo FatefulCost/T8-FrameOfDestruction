@@ -111,8 +111,8 @@ def choose(game, name, bindings):
         deadline = time.monotonic() + 40
         while time.monotonic() < deadline:
             try:
-                data = mem.pointer((0x959A320, 0x10, 0x68, 8, 0x88))
-                side = mem.unpack(mem.pointer((0x9BDC7D8,)) + 4)
+                data = mem.pointer((0x95AD320, 0x10, 0x68, 8, 0x88))
+                side = mem.unpack(mem.pointer((0x9BF0068,)) + 4)
                 if side in (0, 1):
                     actor = mem.unpack(data + (0 if side else 0xE220) + 0x168)
                     if actor == target:

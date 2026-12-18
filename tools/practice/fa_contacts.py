@@ -12,7 +12,7 @@ import win32process
 
 from agent import Game
 from fa_sweep import KEYS, actor_root, character_args, run_data, sequence
-from memory import Practice, SETTINGS, DISPLAY
+from memory import Practice, SETTINGS
 from mod_console import Console
 from close_reset import prepare, recall
 
@@ -55,7 +55,7 @@ def main():
             g.play(([("d",spacing)] if spacing else [])+[("",6)], {})
         else:
             g.play([("",12)], {})  # allow the dummy to assume the requested posture
-        hud = p.pointer(DISPLAY)+0x44
+        hud = p.local_panel()+0x0c
         last = log.tail()[-1]
         trace = []
         stop = threading.Event()

@@ -5,6 +5,23 @@ Consult the current production readers and INI before discovery. All pointers
 below are QWORDs; RVAs are executable-relative. No participant identities or
 private room IDs belong in this reference.
 
+## 3.03.06 migration
+
+See **repo:** `dll/tests/address_checks_3_03_06.md` for current coverage.
+The subsystem active byte moved from `+0x1B1` to `+0x1A9` and its network
+object pointer from `+0x2A0` to `+0x298`. The old pointer now resolves to
+`LobbyWatch`; require the `LobbyNetworkObject` class at the new pointer.
+The current INI requires the matching C++ reader, not an address-only deploy.
+In Player Match, the parent-to-owner QWORD moved from `+0x640` to `+0x648`.
+Update both `Read` and `StillCurrent` in CustomLobbyReader. The session pointer
+at owner `+0x730` and member map at session `+0x180/+0x188` were observed
+unchanged in a three-member room after a process restart. Verify all four
+vtable guards, key/record agreement and both platform-ID copies through the
+production probe; then observe exit with old room data still readable.
+Observe the active byte in Practice and an active lounge, and run the external
+production probe against a roster before accepting the new PE guard.
+The historical layout below still describes 3.03.01.
+
 ## INI sections and build guards
 
 Both room layouts were validated with PE timestamp `0x6ADB1AD5` and

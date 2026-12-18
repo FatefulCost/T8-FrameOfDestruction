@@ -183,8 +183,10 @@ public:
             throw Status::NotReady;
         const auto subsystem = Pointer(base + layout.subsystemRva);
         RequireClass(subsystem, "LobbyGameInstanceSubsystem");
-        if (Get<uint8_t>(subsystem + 0x1B1) != 1) throw Status::NotReady;
-        const auto network = Pointer(subsystem + 0x2A0);
+        // 3.03.06: the subsystem members moved eight bytes earlier.
+        // +0x2A0 now holds LobbyWatch, not LobbyNetworkObject.
+        if (Get<uint8_t>(subsystem + 0x1A9) != 1) throw Status::NotReady;
+        const auto network = Pointer(subsystem + 0x298);
         RequireClass(network, "LobbyNetworkObject");
         result.roomKey = String(network + 0x140);
         if (result.roomKey.empty()) throw Status::NotReady;

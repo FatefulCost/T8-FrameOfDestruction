@@ -1,5 +1,14 @@
 # Controlling TEKKEN 8 Practice from the CLI
 
+## 3.03.06 migration status
+
+`memory.py` and the combat input target in `fight_input.py` now use Steam
+build 27234463. Settings and close-range hit/guard input passed the initial
+[live handoff](../../dll/tests/address_checks_3_03_06.md).
+The migration is in progress; the historical checks below describe 3.03.02.
+Use a profile with empty `bindings` when sending physical keys such as
+`u:3`: the bundled example instead maps `u` to the up direction.
+
 `agent.py` connects to a running TEKKEN 8 game on Windows. It finds the visible window by process, sends keyboard input, and captures the window's client area. Use `look` and `play` to read and scroll the in-game move list, change dummy settings through the menus, and check the result in the next screenshot. Save input sequences in JSON to repeat a run.
 
 ## Quick start: read frame advantage from memory
@@ -173,6 +182,14 @@ the neutral boundaries. A mismatch or incomplete history fails the command;
 it never silently retries. Success confirms the input, not a particular move.
 Practice command history also shows the directions, buttons and durations.
 ### Record and play the opponent's commands
+
+On 3.03.06, local HUD FA and distance use the selected side:
+`DISPLAY + (1 - opponent_side) * 0x38`, then `+0x0C` / `+0x30`.
+Both sides and selected-left restart have been checked. Quick Select's guarded
+object vtable is `0x85E93E0`; a staged Dragunov selection was confirmed in battle.
+The automatic Defense recorder still requires its recognized shortcut layout;
+an empty recording setup on the left may fail its initial HUD check. Manual
+recording/playback was used for the positive tackle-selector migration checks.
 
 From `tools/practice`, in **Defense** mode:
 

@@ -76,8 +76,10 @@ struct Fixture {
         Put(Base + layout.nameBlocksRva, NameBlock); assert(Name("None") == 0);
         Put(World + 0x150, Mode); Class(Mode, "BP_LobbyGameMode_Onl_C");
         Put<uint8_t>(Mode + 0x3EE, 1); Put<uint8_t>(Mode + 0x3EF, 1);
-        Class(Subsystem, "LobbyGameInstanceSubsystem"); Put<uint8_t>(Subsystem + 0x1B1, 1);
-        Put(Subsystem + 0x2A0, Network); Class(Network, "LobbyNetworkObject");
+        Class(Subsystem, "LobbyGameInstanceSubsystem"); Put<uint8_t>(Subsystem + 0x1A9, 1);
+        Put(Subsystem + 0x298, Network); Class(Network, "LobbyNetworkObject");
+        const auto watch = Allocate();
+        Put(Subsystem + 0x2A0, watch); Class(watch, "LobbyWatch");
         String(Network + 0x140, u"SYNTHETIC_ROOM_A");
         Put(World + 0x1B8, Instance); Put(Instance + 0x38, LocalArray);
         Put<int32_t>(Instance + 0x40, 1); Put<int32_t>(Instance + 0x44, 1);
@@ -147,6 +149,12 @@ int main() {
     }
     {
         Fixture f; f.layout.peTimestamp ^= 1; Failed(f, LoungeReadStatus::UnsupportedBuild);
+    }
+    {
+        Fixture f;
+        f.Put<uint8_t>(Fixture::Subsystem + 0x1A9, 0);
+        f.Put<uint8_t>(Fixture::Subsystem + 0x1B1, 1);
+        Failed(f, LoungeReadStatus::NotReady); // A stale old-offset flag must not enable the room.
     }
     {
         Fixture f; f.Put<uintptr_t>(Fixture::Base + f.layout.worldRva, 0);

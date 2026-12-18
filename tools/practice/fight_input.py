@@ -1,4 +1,4 @@
-"""Frame-clocked local combat input for the TEKKEN 8 3.03.02 Practice profile."""
+"""Frame-clocked local combat input for the TEKKEN 8 3.03.06 Practice profile."""
 import struct
 import time
 
@@ -20,9 +20,9 @@ class FightInput:
 
     def shortcut_latch(self):
         p = self.p
-        ui = p.pointer((0x9bdc7d8,))
-        if p.unpack(ui+4)!=0:
-            raise RuntimeError("Background shortcuts are verified for a right-side local player only")
+        ui = p.pointer((0x9bf0068,))
+        if p.unpack(ui+4) not in (0, 1):
+            raise RuntimeError("Unknown Practice side")
         latch = ui+0x1a0
         if p.unpack(latch)!=0:
             raise RuntimeError("Release the Practice shortcut buttons first")
@@ -70,8 +70,8 @@ class FightInput:
         p = self.p
         p.pointer(SETTINGS)
         p.pointer(DISPLAY)
-        manager = p.pointer((0x959a320,0x10))
-        key = p.unpack(p.base + 0x959a094,"<I")
+        manager = p.pointer((0x95ad320,0x10))
+        key = p.unpack(p.base + 0x95ad094,"<I")
         bucket = p.unpack(manager+0x110,"<Q") + 16*(key & p.unpack(manager+0x128,"<Q"))
         first, node = (p.unpack(bucket+i,"<Q") for i in (0,8))
         sentinel = p.unpack(manager+0x100,"<Q")
@@ -80,12 +80,12 @@ class FightInput:
                 break
             if p.unpack(node+16,"<I")==key:
                 obj = p.unpack(p.unpack(node+24,"<Q")+16,"<Q")
-                if p.unpack(obj,"<Q")!=p.base+0x8594e78:
+                if p.unpack(obj,"<Q")!=p.base+0x85a59f8:
                     raise RuntimeError("Unexpected Practice input device")
-                side = p.unpack(p.pointer((0x9bdc7d8,))+4)
+                side = p.unpack(p.pointer((0x9bf0068,))+4)
                 if side not in (0,1):
                     raise RuntimeError("Unknown Practice side")
-                root = p.pointer((0x959a320,0x10,0x68,8,0x88))
+                root = p.pointer((0x95ad320,0x10,0x68,8,0x88))
                 local = (1-side)*0xe220
                 slot = p.unpack(root+local+0x3ac4,"<B")
                 if slot not in (0,1):
@@ -99,7 +99,7 @@ class FightInput:
     def save_state(self, check):
         _, root = self.target()
         # With the optional CE toggle, the save shortcut commits immediately.
-        direct = self.p.unpack(self.p.base+0x5cde168, "<H")==0x61eb
+        direct = self.p.unpack(self.p.base+0x5ce93b8, "<H")==0x61eb
         # The confirmation dialog runs on UI time, not the paused fight clock.
         self.pulse_shortcut(0x80, check)
         if not direct:
@@ -119,7 +119,7 @@ class FightInput:
     def verified(self, steps, check):
         """Check a short, neutral-bounded burst against the player's rollback history."""
         _, root = self.target()
-        side = self.p.unpack(self.p.pointer((0x9bdc7d8,))+4)
+        side = self.p.unpack(self.p.pointer((0x9bf0068,))+4)
         player = root+(1-side)*0xe220
         start = self.clock(root)
         latest = next((player+i*0x1c440 for i in range(32)

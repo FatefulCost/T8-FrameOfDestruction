@@ -1,12 +1,12 @@
-// TEKKEN 8 3.03.02, Steam build 26651490. Normal Practice battle shortcut.
+// TEKKEN 8 3.03.06, Steam build 27234463. Normal Practice battle shortcut.
 [ENABLE]
-assert(Polaris-Win64-Shipping.exe+5CDE168,33 C0 48 C7 45 07)
-assert(Polaris-Win64-Shipping.exe+5CDE1C7,85 C0 75 1D 48 8B 8E A8 00 00 00)
-Polaris-Win64-Shipping.exe+5CDE168:
+assert(Polaris-Win64-Shipping.exe+5CE93B8,33 C0 48 C7 45 07)
+assert(Polaris-Win64-Shipping.exe+5CE9417,85 C0 75 1D 48 8B 8E A8 00 00 00)
+Polaris-Win64-Shipping.exe+5CE93B8:
 // Skip construction of the prompt text and enter the native Yes branch.
 db EB 61
 
 [DISABLE]
-assert(Polaris-Win64-Shipping.exe+5CDE168,EB 61)
-Polaris-Win64-Shipping.exe+5CDE168:
+assert(Polaris-Win64-Shipping.exe+5CE93B8,EB 61)
+Polaris-Win64-Shipping.exe+5CE93B8:
 db 33 C0
